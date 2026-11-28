@@ -6,7 +6,8 @@ import { listCheckIns, listPauses } from "./repo";
 import type { Bet, Member } from "./types";
 
 export async function loadTimelines(bet: Bet, members: Member[], from: Day, to: Day): Promise<Map<string, MemberTimeline>> {
-  const pausedDays = new Set((await listPauses(bet.id, from, to)).map((p) => p.day));
+  const [pauses, checkIns] = await Promise.all([listPauses(bet.id, from, to), listCheckIns(bet, from, to)]);
+  const pausedDays = new Set(pauses.map((p) => p.day));
   const map = new Map<string, MemberTimeline>();
   for (const m of members) {
     map.set(m.user_id, {
@@ -16,7 +17,7 @@ export async function loadTimelines(bet: Bet, members: Member[], from: Day, to: 
       pausedDays,
     });
   }
-  for (const c of await listCheckIns(bet, from, to)) map.get(c.user_id)?.checkIns.set(c.day, { rejected: c.rejected, pending: c.review === "awaiting" });
+  for (const c of checkIns) map.get(c.user_id)?.checkIns.set(c.day, { rejected: c.rejected, pending: c.review === "awaiting" });
   return map;
 }
 

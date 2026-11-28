@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 import { cache } from "react";
 import { requireUser } from "./auth";
 import { catchUpJobsForBet } from "./jobs";
@@ -17,9 +18,9 @@ export const requireMember = cache(async (betId: string) => {
   return { user, bet, member };
 });
 
-/** For pages: also catch up on any due week/month finalization before rendering (throttled). */
+/** For pages: check access, then catch up on due jobs after the response is sent (throttled), so pages never wait for them. */
 export const loadBetPage = cache(async (betId: string) => {
   const access = await requireMember(betId);
-  await catchUpJobsForBet(betId);
+  after(() => catchUpJobsForBet(betId));
   return access;
 });

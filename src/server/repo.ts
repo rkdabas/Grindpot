@@ -204,26 +204,37 @@ export const deleteCheckIn = (id: string) =>
  * completed (every other member approved), awaiting approval, rejected, or auto-approved when its week was scored.
  */
 export async function listCheckIns(bet: Pick<Bet, "id" | "start_date" | "end_date">, from: Day, to: Day, viewerId: string | null = null): Promise<CheckInView[]> {
-  const members = await all<{ user_id: string; joined_on: Day }>("SELECT user_id, joined_on FROM memberships WHERE bet_id = ?", bet.id);
-  const scored = new Set((await all<{ week_start: Day }>("SELECT week_start FROM week_finalizations WHERE bet_id = ?", bet.id)).map((w) => w.week_start));
-  const rows = await all<Omit<CheckInView, "rejected" | "review" | "reviewers" | "approver_ids" | "rejecter_ids"> & { approvers: string | null; rejecters: string | null }>(
-    `SELECT c.*, u.name AS user_name,
-            (SELECT COUNT(*) FROM check_in_votes v WHERE v.check_in_id = c.id AND v.vote = 'approve') AS approves,
-            (SELECT COUNT(*) FROM check_in_votes v WHERE v.check_in_id = c.id AND v.vote = 'reject')  AS rejects,
-            (SELECT GROUP_CONCAT(v.voter_id) FROM check_in_votes v WHERE v.check_in_id = c.id AND v.vote = 'approve') AS approvers,
-            (SELECT GROUP_CONCAT(v.voter_id) FROM check_in_votes v WHERE v.check_in_id = c.id AND v.vote = 'reject')  AS rejecters,
-            (SELECT v.vote FROM check_in_votes v WHERE v.check_in_id = c.id AND v.voter_id = ?)        AS my_vote
-       FROM check_ins c JOIN users u ON u.id = c.user_id
-      WHERE c.bet_id = ? AND c.day BETWEEN ? AND ?
-      ORDER BY c.day DESC, c.created_at DESC`,
-    viewerId, bet.id, from, to,
-  );
+  const [members, finalized, rows] = await Promise.all([
+    all<{ user_id: string; joined_on: Day }>("SELECT user_id, joined_on FROM memberships WHERE bet_id = ?", bet.id),
+    all<{ week_start: Day }>("SELECT week_start FROM week_finalizations WHERE bet_id = ?", bet.id),
+    all<Omit<CheckInView, "rejected" | "review" | "reviewers" | "approver_ids" | "rejecter_ids" | "approves" | "rejects"> & { approvers: string | null; rejecters: string | null }>(
+      `SELECT c.*, u.name AS user_name, v.approvers, v.rejecters, v.my_vote
+         FROM check_ins c
+         JOIN users u ON u.id = c.user_id
+         LEFT JOIN (
+           SELECT check_in_id,
+                  GROUP_CONCAT(CASE WHEN vote = 'approve' THEN voter_id END) AS approvers,
+                  GROUP_CONCAT(CASE WHEN vote = 'reject' THEN voter_id END)  AS rejecters,
+                  MAX(CASE WHEN voter_id = ? THEN vote END)                  AS my_vote
+             FROM check_in_votes
+            WHERE check_in_id IN (SELECT id FROM check_ins WHERE bet_id = ? AND day BETWEEN ? AND ?)
+            GROUP BY check_in_id
+         ) v ON v.check_in_id = c.id
+        WHERE c.bet_id = ? AND c.day BETWEEN ? AND ?
+        ORDER BY c.day DESC, c.created_at DESC`,
+      viewerId, bet.id, from, to, bet.id, from, to,
+    ),
+  ]);
+  const scored = new Set(finalized.map((w) => w.week_start));
   return rows.map(({ approvers, rejecters, ...r }) => {
     const reviewers = members.filter((m) => m.user_id !== r.user_id && m.joined_on <= r.day).map((m) => m.user_id);
     const approver_ids = (approvers?.split(",") ?? []).filter((id) => reviewers.includes(id));
     const rejecter_ids = (rejecters?.split(",") ?? []).filter((id) => reviewers.includes(id));
     const review = reviewStatus(approver_ids.length, rejecter_ids.length, reviewers.length, scored.has(weekStartOf(bet, r.day)));
-    return { ...r, approves: approver_ids.length, rejects: rejecter_ids.length, reviewers, approver_ids, rejecter_ids, review, rejected: review === "rejected" };
+    return {
+      ...r, my_vote: (r.my_vote ?? null) as CheckInView["my_vote"],
+      approves: approver_ids.length, rejects: rejecter_ids.length, reviewers, approver_ids, rejecter_ids, review, rejected: review === "rejected",
+    };
   });
 }
 

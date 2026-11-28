@@ -24,6 +24,7 @@ export function TabNav({ betId }: { betId: string }) {
             <li key={t.href}>
               <Link
                 href={t.href}
+                prefetch
                 aria-current={active ? "page" : undefined}
                 className={cx(
                   "block rounded-2xl px-4 py-2 text-sm font-bold transition",

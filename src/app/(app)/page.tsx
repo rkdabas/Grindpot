@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { after } from "next/server";
 import { findBetByCode } from "@/actions/bets";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, btn, Card, DayDot, EmptyState, Notice } from "@/components/ui";
@@ -19,7 +20,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
 
   // Only the bets this user is a member of (created or joined).
   const bets = await listMyBets(user.id);
-  await Promise.all(bets.map((b) => catchUpJobsForBet(b.id)));
+  after(() => Promise.all(bets.map((b) => catchUpJobsForBet(b.id))));
 
   const cards = await Promise.all(
     bets.map(async (bet) => {
@@ -60,7 +61,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
         <h2 className="mb-3 text-sm font-bold text-muted">Your bets · {cards.length}</h2>
         <div className="grid gap-5 md:grid-cols-2">
           {cards.map(({ bet, today, members, me, month, pool, todayStatus, week }) => (
-            <Link key={bet.id} href={`/bets/${bet.id}`} className="group">
+            <Link key={bet.id} href={`/bets/${bet.id}`} prefetch className="group">
               <Card className="h-full transition duration-200 group-hover:-translate-y-1">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">

@@ -239,6 +239,13 @@ const MIGRATIONS: ((c: Conn) => Promise<void>)[] = [
 
 async function init(client: Client, local: boolean) {
   if (local) await client.executeMultiple("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+  // Fast path for cold starts: an up-to-date database needs one small query, not the whole schema.
+  try {
+    const current = (await client.execute("SELECT value FROM meta WHERE key = 'schema_version'")).rows[0];
+    if (current && Number(current.value) === MIGRATIONS.length) return;
+  } catch {
+    // No meta table yet: a brand-new or pre-meta database. Fall through and set it up.
+  }
   await client.executeMultiple(SCHEMA);
   const row = (await client.execute("SELECT value FROM meta WHERE key = 'schema_version'")).rows[0];
   let version = row ? Number(row.value) : 0;

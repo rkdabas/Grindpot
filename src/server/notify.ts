@@ -16,8 +16,8 @@ export type NotificationType =
   | "bet_deleted"
   | "reminder"
   | "week_results"
-  | "month_settled"
-  | "transfer_paid";
+  | "settle_requested"
+  | "pool_settled";
 
 export interface NotifyInput {
   userIds: string[];

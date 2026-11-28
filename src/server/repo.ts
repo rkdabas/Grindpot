@@ -6,7 +6,7 @@ import { reviewStatus } from "@/domain/scoring";
 import { now, nowIso } from "./clock";
 import { all, get, run, tx } from "./db";
 import { newId, newInviteCode } from "./ids";
-import type { Bet, CheckIn, CheckInView, Member, Pause, Rule, Transfer, User, WeekResult } from "./types";
+import type { Bet, CheckIn, CheckInView, Member, Pause, Rule, User, WeekResult } from "./types";
 
 // ---------- users ----------
 
@@ -121,7 +121,7 @@ export async function deleteBet(betId: string): Promise<string[]> {
   const photos = (await all<{ proof_path: string }>("SELECT proof_path FROM check_ins WHERE bet_id = ? AND proof_path IS NOT NULL", betId)).map((p) => p.proof_path);
   await tx(async () => {
     await run("DELETE FROM check_in_votes WHERE check_in_id IN (SELECT id FROM check_ins WHERE bet_id = ?)", betId);
-    for (const t of ["check_ins", "pauses", "bet_rules", "week_results", "week_finalizations", "month_results", "month_settlements", "transfers", "memberships", "notifications"]) {
+    for (const t of ["check_ins", "pauses", "bet_rules", "week_results", "week_finalizations", "pool_settlements", "settle_approvals", "memberships", "notifications"]) {
       await run(`DELETE FROM ${t} WHERE bet_id = ?`, betId);
     }
     await run("DELETE FROM bets WHERE id = ?", betId);
@@ -284,32 +284,6 @@ export const listWeekResults = (betId: string) =>
       WHERE r.bet_id = ? ORDER BY r.week_start DESC, r.rank IS NULL, r.rank, u.name`,
     betId,
   );
-
-export const listSettlements = (betId: string) =>
-  all<{ month: string; pool_total: number; rule: string; settled_at: string }>(
-    "SELECT month, pool_total, rule, settled_at FROM month_settlements WHERE bet_id = ? ORDER BY month DESC",
-    betId,
-  );
-
-export const listMonthResults = (betId: string) =>
-  all<{ month: string; user_id: string; name: string; penalties: number; payout: number; net: number; score_pct: number | null }>(
-    `SELECT r.*, u.name FROM month_results r JOIN users u ON u.id = r.user_id
-      WHERE r.bet_id = ? ORDER BY r.month DESC, r.net DESC, u.name`,
-    betId,
-  );
-
-export const listTransfers = (betId: string) =>
-  all<Transfer & { from_name: string; to_name: string }>(
-    `SELECT t.*, f.name AS from_name, o.name AS to_name
-       FROM transfers t JOIN users f ON f.id = t.from_user JOIN users o ON o.id = t.to_user
-      WHERE t.bet_id = ? ORDER BY t.month DESC, t.amount DESC`,
-    betId,
-  );
-
-export const getTransfer = (id: string) => get<Transfer>("SELECT * FROM transfers WHERE id = ?", id);
-
-export const markTransferPaid = (id: string) =>
-  run("UPDATE transfers SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'pending'", nowIso(), id);
 
 /** The bet week `today` is in (the last week if the bet has ended), as 7 days from its start. */
 export function currentWeek(bet: Bet) {

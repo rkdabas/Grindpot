@@ -125,38 +125,28 @@ CREATE TABLE IF NOT EXISTS week_results (
   passed         INTEGER NOT NULL,
   penalty        INTEGER NOT NULL,
   rank           INTEGER,
+  settlement_id  TEXT,          -- NULL while the penalty is still in the pool; set when the group settles
   PRIMARY KEY (bet_id, week_start, user_id)
 );
 
-CREATE TABLE IF NOT EXISTS month_settlements (
+-- A settled pool: everyone approved, the pool went back to 0, and the amounts were kept here
+-- (each member's share is the sum of their week_results.penalty with this settlement_id).
+CREATE TABLE IF NOT EXISTS pool_settlements (
+  id         TEXT PRIMARY KEY,
   bet_id     TEXT NOT NULL REFERENCES bets(id) ON DELETE CASCADE,
-  month      TEXT NOT NULL,
-  pool_total INTEGER NOT NULL,
-  rule       TEXT NOT NULL,
-  settled_at TEXT NOT NULL,
-  PRIMARY KEY (bet_id, month)
+  total      INTEGER NOT NULL,
+  first_week TEXT NOT NULL,
+  last_week  TEXT NOT NULL,
+  settled_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS pool_settlements_by_bet ON pool_settlements (bet_id, settled_at DESC);
 
-CREATE TABLE IF NOT EXISTS month_results (
-  bet_id    TEXT NOT NULL REFERENCES bets(id) ON DELETE CASCADE,
-  month     TEXT NOT NULL,
-  user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  penalties INTEGER NOT NULL,
-  payout    INTEGER NOT NULL,
-  net       INTEGER NOT NULL,
-  score_pct INTEGER,
-  PRIMARY KEY (bet_id, month, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS transfers (
-  id        TEXT PRIMARY KEY,
-  bet_id    TEXT NOT NULL REFERENCES bets(id) ON DELETE CASCADE,
-  month     TEXT NOT NULL,
-  from_user TEXT NOT NULL REFERENCES users(id),
-  to_user   TEXT NOT NULL REFERENCES users(id),
-  amount    INTEGER NOT NULL,
-  status    TEXT NOT NULL DEFAULT 'pending',
-  paid_at   TEXT
+-- Members who tapped Settle for the current pool. When every member has, the pool settles.
+CREATE TABLE IF NOT EXISTS settle_approvals (
+  bet_id     TEXT NOT NULL REFERENCES bets(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (bet_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS notifications (
@@ -198,6 +188,9 @@ async function columnNames(c: Conn, table: string): Promise<string[]> {
 async function addColumn(c: Conn, table: string, column: string, def: string) {
   if (!(await columnNames(c, table)).includes(column)) await c.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
 }
+async function tableExists(c: Conn, table: string): Promise<boolean> {
+  return (await c.execute({ sql: "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", args: [table] })).rows.length > 0;
+}
 async function dropColumn(c: Conn, table: string, column: string) {
   if ((await columnNames(c, table)).includes(column)) await c.execute(`ALTER TABLE ${table} DROP COLUMN ${column}`);
 }
@@ -214,7 +207,10 @@ const MIGRATIONS: ((c: Conn) => Promise<void>)[] = [
     await c.execute("DELETE FROM pauses WHERE user_id IS NOT NULL");
     // Scored weeks and settlements used the old week boundaries. They are derived from check-ins,
     // so clear them and let the jobs score the history again.
-    for (const t of ["transfers", "month_results", "month_settlements", "week_results", "week_finalizations"]) await c.execute(`DELETE FROM ${t}`);
+    // (The monthly payout tables were dropped in migration 4, so they may not exist any more.)
+    for (const t of ["transfers", "month_results", "month_settlements", "week_results", "week_finalizations"]) {
+      if (await tableExists(c, t)) await c.execute(`DELETE FROM ${t}`);
+    }
   },
   // 2: avatars, Google sign-in, email reminders, live-camera proof (fingerprints, screenshot option) and photo expiry.
   async (c) => {
@@ -234,6 +230,13 @@ const MIGRATIONS: ((c: Conn) => Promise<void>)[] = [
     await c.execute("DROP TABLE IF EXISTS sms_outbox");
     await dropColumn(c, "users", "phone");
     await dropColumn(c, "users", "sms_enabled");
+  },
+  // 4: no more automatic monthly payout. The pool keeps growing until every member approves settling it,
+  //    then it goes back to 0 and the amounts are saved as a settlement.
+  async (c) => {
+    await addColumn(c, "week_results", "settlement_id", "TEXT");
+    await c.execute("CREATE INDEX IF NOT EXISTS week_results_open ON week_results (bet_id, settlement_id)");
+    for (const t of ["transfers", "month_results", "month_settlements"]) await c.execute(`DROP TABLE IF EXISTS ${t}`);
   },
 ];
 

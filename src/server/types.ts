@@ -97,17 +97,6 @@ export interface WeekResult {
   rank: number | null;
 }
 
-export interface Transfer {
-  id: string;
-  bet_id: string;
-  month: string;
-  from_user: string;
-  to_user: string;
-  amount: number;
-  status: "pending" | "paid";
-  paid_at: string | null;
-}
-
 export interface Notification {
   id: string;
   user_id: string;

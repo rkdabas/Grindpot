@@ -4,12 +4,12 @@ import { findBetByCode } from "@/actions/bets";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, btn, Card, DayDot, EmptyState, Notice } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
-import { formatMonth, weekdayLetter } from "@/domain/dates";
+import { weekdayLetter } from "@/domain/dates";
 import { weekNumber } from "@/domain/periods";
 import { formatMoney } from "@/lib/format";
 import { requireUser } from "@/server/auth";
 import { catchUpJobsForBet } from "@/server/jobs";
-import { openMonth, poolLedger } from "@/server/pool";
+import { poolTotal, settleRequests } from "@/server/pool";
 import { currentWeek, listMembers, listMyBets } from "@/server/repo";
 import { weekBoard } from "@/server/timeline";
 
@@ -24,18 +24,19 @@ export default async function BetsPage({ searchParams }: { searchParams: Promise
   const bets = await listMyBets(user.id);
   after(() => Promise.all(bets.map((b) => catchUpJobsForBet(b.id))));
 
-  const cards = await Promise.all(
-    bets.map(async (bet) => {
-      const { today, from } = currentWeek(bet);
-      const month = openMonth(bet, today);
-      const members = await listMembers(bet.id);
-      const [board, ledger] = await Promise.all([weekBoard(bet, members, from, today), poolLedger(bet, month)]);
-      const me = board.find((r) => r.member.user_id === user.id)!;
-      const pool = ledger.filter((w) => w.scored).at(-1)?.total ?? 0;
-      const todayStatus = me.days.find((d) => d.day === today)?.status;
-      return { bet, today, members, me, month, pool, todayStatus, week: weekNumber(bet, from) };
-    }),
-  );
+  const [cards, settles] = await Promise.all([
+    Promise.all(
+      bets.map(async (bet) => {
+        const { today, from } = currentWeek(bet);
+        const members = await listMembers(bet.id);
+        const [board, pool] = await Promise.all([weekBoard(bet, members, from, today), poolTotal(bet.id)]);
+        const me = board.find((r) => r.member.user_id === user.id)!;
+        const todayStatus = me.days.find((d) => d.day === today)?.status;
+        return { bet, today, members, me, pool, todayStatus, week: weekNumber(bet, from) };
+      }),
+    ),
+    settleRequests(bets.map((b) => b.id), user.id),
+  ]);
 
   return (
     <div className="space-y-8">
@@ -55,7 +56,7 @@ export default async function BetsPage({ searchParams }: { searchParams: Promise
       ) : (
         <section>
         <div className="grid gap-5 md:grid-cols-2">
-          {cards.map(({ bet, today, members, me, month, pool, todayStatus, week }) => (
+          {cards.map(({ bet, today, members, me, pool, todayStatus, week }) => (
             <Link key={bet.id} href={`/bets/${bet.id}`} prefetch className="group">
               <Card className="h-full transition duration-200 group-hover:-translate-y-1">
                 <div className="flex items-start justify-between gap-3">
@@ -94,10 +95,15 @@ export default async function BetsPage({ searchParams }: { searchParams: Promise
                   </div>
                   <div className="text-right text-muted">
                     <span className="font-medium text-fg">{me.pct === null ? "–" : `${me.pct}%`}</span> in week {week}
-                    {me.rank && <> · #{me.rank}</>} · {formatMonth(month).split(" ")[0]} pool{" "}
-                    <span className="font-medium text-fg">{formatMoney(pool, bet.currency)}</span>
+                    {me.rank && <> · #{me.rank}</>} · pool <span className="font-medium text-fg">{formatMoney(pool, bet.currency)}</span>
                   </div>
                 </div>
+                {settles.get(bet.id) && (
+                  <p className="mt-3 text-xs font-bold text-warn">
+                    🤝 Settle requested · {settles.get(bet.id)!.approved} of {members.length} approved
+                    {settles.get(bet.id)!.mine ? "" : " · needs your approval"}
+                  </p>
+                )}
               </Card>
             </Link>
           ))}

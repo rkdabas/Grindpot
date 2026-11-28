@@ -6,7 +6,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "Grindpot", template: "%s · Grindpot" },
-  description: "Make daily bets with friends, post proof, and settle up every month.",
+  description: "Make daily bets with friends, post proof, and settle the pool together.",
 };
 
 export const viewport: Viewport = {

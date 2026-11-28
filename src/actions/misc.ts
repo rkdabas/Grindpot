@@ -1,32 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { formatMonth } from "@/domain/dates";
-import { formatMoney } from "@/lib/format";
 import { str, type FormState } from "@/lib/forms";
-import { requireMember } from "@/server/access";
 import { requireUser } from "@/server/auth";
-import { markAllRead, notify } from "@/server/notify";
+import { markAllRead } from "@/server/notify";
 import { appUrl, emailHtml, sendEmail } from "@/server/email";
-import { getTransfer, getUser, markTransferPaid, setAvatarPath, updateUser } from "@/server/repo";
+import { getUser, setAvatarPath, updateUser } from "@/server/repo";
 import { deleteImage, MAX_AVATAR_BYTES, saveImage } from "@/server/storage";
-
-export async function markPaid(betId: string, transferId: string): Promise<void> {
-  const { user, bet } = await requireMember(betId);
-  const t = await getTransfer(transferId);
-  if (!t || t.bet_id !== bet.id || t.status !== "pending" || (t.from_user !== user.id && t.to_user !== user.id)) return;
-  await markTransferPaid(t.id);
-  const other = t.from_user === user.id ? t.to_user : t.from_user;
-  await notify({
-    userIds: [other],
-    betId: bet.id,
-    type: "transfer_paid",
-    title: `Payment marked as done`,
-    body: `${user.name} marked the ${formatMoney(t.amount, bet.currency)} ${formatMonth(t.month)} payment in ${bet.name} as paid.`,
-    link: `/bets/${bet.id}/pool`,
-  });
-  revalidatePath(`/bets/${bet.id}`, "layout");
-}
 
 export async function markAllReadAction(): Promise<void> {
   const user = await requireUser();

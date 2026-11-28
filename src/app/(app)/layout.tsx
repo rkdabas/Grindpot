@@ -18,7 +18,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         {user ? (
           <div className="flex items-center gap-1">
             <AppNav unread={unread} />
-            <Link href="/profile" className="rounded-full p-1 transition hover:scale-105" aria-label="Your profile">
+            {/* Prefetched like the nav tabs, so opening the profile doesn't wait on the server. */}
+            <Link href="/profile" prefetch className="rounded-full p-1 transition hover:scale-105" aria-label="Your profile">
               <UserAvatar name={user.name} id={user.id} size={30} />
             </Link>
             <form action={logout}>

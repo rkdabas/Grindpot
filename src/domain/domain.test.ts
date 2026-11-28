@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { addDays, formatRange, lastOfMonth, todayIn, weekday } from "./dates";
-import { alignToWeek, closedWeeks, weekEnd, weekNumber, weekStartOf, weeksOfMonth } from "./periods";
+import { alignToWeek, closedWeeks, weekEnd, weekNumber, weekStartOf } from "./periods";
 import { differenceHash, findDuplicate, hammingDistance, isFingerprint } from "./fingerprint";
 import { currentStreak, daysNeeded, isRejected, passes, placeByStreak, rankRows, reviewStatus, scorePeriod, type MemberTimeline } from "./scoring";
-import { settleMonth, simplifyDebts } from "./settlement";
 
 const timeline = (over: Partial<MemberTimeline> = {}): MemberTimeline => ({
   activeFrom: "2026-11-01",
@@ -152,17 +151,9 @@ describe("periods", () => {
     expect(closedWeeks(bet, "2026-10-28")).toEqual(["2026-10-14", "2026-10-21"]);
   });
 
-  it("settles a week in the month it starts in", () => {
-    expect(weeksOfMonth(bet, "2026-10")).toEqual(["2026-10-14", "2026-10-21", "2026-10-28"]); // Oct 28 - Nov 3 counts for October
-    expect(weeksOfMonth(bet, "2026-11")).toEqual(["2026-11-04", "2026-11-11", "2026-11-18", "2026-11-25"]);
-    expect(weeksOfMonth(bet, "2026-09")).toEqual([]);
-  });
-
   it("clips the final week to the bet's end date", () => {
     const ended = { start_date: "2026-11-02", end_date: "2026-11-25" };
     expect(weekEnd("2026-11-23", ended)).toBe("2026-11-25");
-    expect(weeksOfMonth(ended, "2026-11").at(-1)).toBe("2026-11-23");
-    expect(weeksOfMonth(ended, "2026-12")).toEqual([]);
     expect(closedWeeks(ended, "2026-11-26").at(-1)).toBe("2026-11-23");
     expect(closedWeeks(ended, "2027-01-01")).toHaveLength(4);
   });
@@ -185,55 +176,5 @@ describe("duplicate photos", () => {
     expect(hammingDistance(original, recompressed)).toBeLessThanOrEqual(12);
     expect(findDuplicate(recompressed, [{ proof_hash: original }])).toBeTruthy();
     expect(findDuplicate(different, [{ proof_hash: original }, { proof_hash: null }])).toBeUndefined();
-  });
-});
-
-describe("settlement", () => {
-  const m = (userId: string, failedWeeks: number, completedDays: number, eligibleDays = 28) => ({
-    userId,
-    name: userId,
-    failedWeeks,
-    penalties: failedWeeks * 100,
-    eligibleDays,
-    completedDays,
-  });
-
-  it("splits the pool between clean-sheet members", () => {
-    const s = settleMonth([m("ann", 0, 27), m("bob", 2, 15), m("cat", 0, 25), m("dan", 1, 19)]);
-    expect(s.pool).toBe(300);
-    expect(s.rule).toBe("clean_sheet");
-    expect(s.members.find((x) => x.userId === "ann")).toMatchObject({ payout: 150, net: 150 });
-    expect(s.members.find((x) => x.userId === "bob")).toMatchObject({ payout: 0, net: -200 });
-    const paid = s.transfers.reduce((sum, t) => sum + t.amount, 0);
-    expect(paid).toBe(300);
-    expect(s.transfers.every((t) => t.from === "bob" || t.from === "dan")).toBe(true);
-  });
-
-  it("falls back to the best scorer when everyone failed a week", () => {
-    const s = settleMonth([m("ann", 1, 24), m("bob", 2, 15)]);
-    expect(s.rule).toBe("top_score");
-    expect(s.members.find((x) => x.userId === "ann")).toMatchObject({ payout: 300, net: 200 });
-    expect(s.transfers).toEqual([{ from: "bob", to: "ann", amount: 200 }]);
-  });
-
-  it("hands leftover units to the best scorer first", () => {
-    const s = settleMonth([m("ann", 0, 28), m("bob", 0, 26), m("cat", 0, 27), { ...m("dan", 1, 10), penalties: 100 }]);
-    expect(s.members.map((x) => x.payout)).toEqual([34, 33, 33, 0]);
-  });
-
-  it("moves no money when nobody failed", () => {
-    const s = settleMonth([m("ann", 0, 28), m("bob", 0, 20)]);
-    expect(s).toMatchObject({ pool: 0, rule: "none", transfers: [] });
-  });
-
-  it("does not pay members who were never scored", () => {
-    const s = settleMonth([m("ann", 0, 0, 0), m("bob", 1, 3, 7), m("cat", 0, 7, 7)]);
-    expect(s.members.find((x) => x.userId === "ann")!.payout).toBe(0);
-    expect(s.members.find((x) => x.userId === "cat")!.payout).toBe(100);
-  });
-
-  it("simplifies debts into few transfers", () => {
-    const t = simplifyDebts([["a", -50], ["b", -50], ["c", 100]]);
-    expect(t).toEqual([{ from: "a", to: "c", amount: 50 }, { from: "b", to: "c", amount: 50 }]);
   });
 });

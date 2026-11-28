@@ -5,12 +5,12 @@ import { SubmitButton } from "@/components/forms";
 import { WeekBoard } from "@/components/WeekBoard";
 import { Badge, btn, Card, CardHeader, EmptyState, Legend, Notice, Stat, TextLink } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
-import { addDays, formatDay, formatMonth, formatRange, formatShort, weekdayShort } from "@/domain/dates";
+import { addDays, formatDay, formatRange, formatShort, weekdayShort } from "@/domain/dates";
 import { weekEnd, weekNumber, weekStartOf } from "@/domain/periods";
 import { formatMoney, timeAgo } from "@/lib/format";
 import { isCreator, loadBetPage } from "@/server/access";
 import { now } from "@/server/clock";
-import { openMonth, poolLedger } from "@/server/pool";
+import { listSettleApprovals, poolWeeks } from "@/server/pool";
 import { currentWeek, getCheckInFor, getPausedDay, listCheckIns, listFinalizedWeeks, listMembers, listRules } from "@/server/repo";
 import { PROOF_RETENTION_DAYS } from "@/server/storage";
 import { weekBoard } from "@/server/timeline";
@@ -27,19 +27,18 @@ export default async function BetTodayPage({
   const showAll = (await searchParams).feed === "all";
   const { today, from: weekStart } = currentWeek(bet);
   const lastDay = weekEnd(weekStart, bet);
-  const poolMonth = openMonth(bet, today);
   const members = await listMembers(bet.id);
-  const [board, recent, finalizedWeeks, ledger, rules] = await Promise.all([
+  const [board, recent, finalizedWeeks, poolByWeek, rules, approvals] = await Promise.all([
     weekBoard(bet, members, weekStart, today),
     listCheckIns(bet, addDays(today, -13), today, user.id),
     listFinalizedWeeks(bet.id),
-    poolLedger(bet, poolMonth),
+    poolWeeks(bet),
     listRules(bet.id),
+    listSettleApprovals(bet.id),
   ]);
   const feed = showAll ? recent : recent.filter((c) => c.day >= addDays(today, -2));
   const finalized = new Set(finalizedWeeks.map((w) => w.week_start));
-  const scoredWeeks = ledger.filter((w) => w.scored);
-  const pool = scoredWeeks.at(-1)?.total ?? 0;
+  const pool = poolByWeek.at(-1)?.total ?? 0;
   const creator = isCreator(bet, user.id);
   const postedToday = board.filter((r) => ["done", "pending", "rejected"].includes(r.days.find((d) => d.day === today)?.status ?? "")).length;
   const names = new Map(members.map((m) => [m.user_id, m.user_id === user.id ? "you" : m.name.split(" ")[0]]));
@@ -89,15 +88,24 @@ export default async function BetTodayPage({
 
       <aside className="space-y-5">
         <Card>
-          <CardHeader title={`${formatMonth(poolMonth)} pool`} action={<Link href={`/bets/${bet.id}/pool`} className={btn("ghost", "sm")}>Details →</Link>} />
+          <CardHeader title="In the pool" action={<Link href={`/bets/${bet.id}/pool`} prefetch className={btn("ghost", "sm")}>Details →</Link>} />
           <div className="text-3xl font-bold">{formatMoney(pool, bet.currency)}</div>
-          <p className="mt-1 text-sm text-muted">
-            Starts at {formatMoney(0, bet.currency)} and grows automatically each time a week is scored.
-            {(!bet.end_date || weekStart <= bet.end_date) && today >= bet.start_date && <> Next update when {weekdayShort(lastDay)}, {formatShort(lastDay)} ends.</>}
-          </p>
-          {scoredWeeks.length > 0 && (
+          {approvals.length > 0 ? (
+            <Link href={`/bets/${bet.id}/pool`} className="mt-2 block">
+              <Notice tone="warn">
+                <b>Settle requested</b> · {approvals.length} of {members.length} approved.{" "}
+                {approvals.some((a) => a.user_id === user.id) ? "Waiting for the others." : "Tap to approve."}
+              </Notice>
+            </Link>
+          ) : (
+            <p className="mt-1 text-sm text-muted">
+              Grows each time a week is scored, until everyone approves settling it.
+              {(!bet.end_date || weekStart <= bet.end_date) && today >= bet.start_date && <> Next update when {weekdayShort(lastDay)}, {formatShort(lastDay)} ends.</>}
+            </p>
+          )}
+          {poolByWeek.length > 0 && (
             <ul className="mt-3 space-y-1.5 border-t pt-3 text-sm">
-              {scoredWeeks.slice(-4).reverse().map((w) => (
+              {poolByWeek.slice(-4).reverse().map((w) => (
                 <li key={w.weekStart} className="flex justify-between gap-2">
                   <span className="min-w-0 truncate">
                     Week {w.number}{" "}
@@ -307,7 +315,7 @@ function RulesCard({ bet, rules, creator }: { bet: Bet; rules: Rule[]; creator: 
         <li>💸 Fail a week: {formatMoney(bet.penalty_amount, bet.currency)} into the pool.</li>
         <li>⏸️ Only the creator can pause the bet. Paused days don&apos;t count for anyone.</li>
         <li>👎 Proof is rejected if half the others dispute it.</li>
-        <li>🏆 Month end: the pool is split between members with no failed week.</li>
+        <li>🤝 The pool settles when every member approves it on the Pool tab.</li>
       </ul>
     </Card>
   );

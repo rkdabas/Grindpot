@@ -6,6 +6,7 @@ import { timeAgo } from "@/lib/format";
 import { getCurrentUser } from "@/server/auth";
 import { now } from "@/server/clock";
 import { catchUpJobsForBet } from "@/server/jobs";
+import { settleRequests } from "@/server/pool";
 import { listNotifications } from "@/server/notify";
 import { betToday, getPausedDay, listCheckIns, listMyBets } from "@/server/repo";
 
@@ -30,7 +31,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   const bets = await listMyBets(user.id);
   after(() => Promise.all(bets.map((b) => catchUpJobsForBet(b.id))));
 
-  const [rows, activity] = await Promise.all([
+  const [rows, activity, settles] = await Promise.all([
     Promise.all(
       bets.map(async (bet) => {
         const today = betToday(bet);
@@ -49,9 +50,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
       }),
     ),
     listNotifications(user.id, 6),
+    settleRequests(bets.map((b) => b.id), user.id),
   ]);
   const todo = rows.filter((r) => r.state === "todo" || r.state === "rejected").length;
   const reviews = rows.flatMap((r) => r.toReview.map((c) => ({ ...c, bet: r.bet })));
+  // Settle requests this user hasn't approved yet.
+  const settleAsks = bets.filter((b) => settles.get(b.id) && !settles.get(b.id)!.mine);
+  const waiting = reviews.length + settleAsks.length;
   const ts = now().getTime();
 
   return (
@@ -103,13 +108,21 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
             <Card>
               <CardHeader
                 title="Waiting for your approval"
-                subtitle={reviews.length ? "A check-in turns green once everyone approves it." : undefined}
-                action={reviews.length > 0 ? <Badge tone="warn">{reviews.length}</Badge> : undefined}
+                subtitle={waiting ? "Check-ins turn green, and pools settle, once everyone approves." : undefined}
+                action={waiting > 0 ? <Badge tone="warn">{waiting}</Badge> : undefined}
               />
-              {reviews.length === 0 ? (
+              {waiting === 0 ? (
                 <p className="text-sm text-muted">Nothing to review right now.</p>
               ) : (
                 <ul className="divide-y">
+                  {settleAsks.map((b) => (
+                    <li key={`settle-${b.id}`} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                      <span className="min-w-0 truncate">
+                        🤝 <b>Settle the pool</b> <span className="text-muted">· {b.name} · {settles.get(b.id)!.approved} approved</span>
+                      </span>
+                      <Link href={`/bets/${b.id}/pool`} className={btn("secondary", "sm")}>Review</Link>
+                    </li>
+                  ))}
                   {reviews.slice(0, 8).map((c) => (
                     <li key={c.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
                       <span className="min-w-0 truncate">
@@ -151,7 +164,7 @@ function Landing() {
     { icon: "🤝", title: "Bet on each other", text: "Create a bet, share the invite code, and everyone commits to the same daily goal or their own." },
     { icon: "📸", title: "Live proof", text: "Snap today's proof with the in-app camera, stamped with the date and time. It's completed once every friend approves it." },
     { icon: "🏆", title: "Weekly leaderboard", text: "Every 7 days from the start date, scores are tallied and charted. Fall below the pass mark and you pay into the pool." },
-    { icon: "💸", title: "Monthly settle-up", text: "At month end the pool goes to those with a clean record, with a clear list of who pays whom." },
+    { icon: "💸", title: "Settle together", text: "The pool keeps a running tally of who paid in. When everyone approves, it's settled, reset to zero and saved in history." },
     { icon: "📜", title: "House rules", text: "Whoever creates the bet writes the rules and can pause it for everyone, for a festival or a group trip." },
     { icon: "🔔", title: "Reminders", text: "In-app notifications for everything, plus one email a day if you haven't checked in yet." },
   ];
@@ -184,13 +197,13 @@ function Landing() {
       </section>
 
       <section className="mx-auto max-w-3xl">
-        <h2 className="text-center text-2xl font-extrabold">How a month plays out</h2>
+        <h2 className="text-center text-2xl font-extrabold">How it plays out</h2>
         <ol className="mt-6 grid gap-3 sm:grid-cols-4">
           {[
             ["Daily", "Post proof of the day"],
             ["Every 7 days", "Week is scored and ranked"],
             ["Below the mark", "Penalty goes into the pool"],
-            ["Month end", "Pool is split, payments listed"],
+            ["Everyone agrees", "Pool is settled and reset to zero"],
           ].map(([when, what], i) => (
             <li key={when} className="clay rounded-[24px] p-4">
               <div className="text-xs font-extrabold text-accent">Step {i + 1}</div>

@@ -1,6 +1,6 @@
 # Grindpot
 
-Friends make a daily bet ("gym every day", "no sugar", "up by 5:30"), post proof every day, and get ranked every week. Anyone who finishes a week below the pass mark pays a penalty into the pool. At the end of the month the pool goes to the members who never slipped, as a short list of who pays whom.
+Friends make a daily bet ("gym every day", "no sugar", "up by 5:30"), post proof every day, and get ranked every week. Anyone who finishes a week below the pass mark pays a penalty into the pool. The pool keeps a running tally of who paid in, and the group settles it whenever every member approves.
 
 The home page lists only the bets you're in (ones you created or joined). Proof is a live photo taken in the app, and a check-in turns green ("Completed") once every other member approves it.
 
@@ -20,7 +20,7 @@ Demo logins (after `npm run seed`): `aarav@demo.test`, `meera@demo.test`, `kabir
 The seed only touches `@demo.test` accounts, so you can re-run it any time.
 
 ```bash
-npm test          # domain rules: scoring, periods, settlement
+npm test          # domain rules: scoring, periods
 npm run typecheck
 npm run build && npm start
 ```
@@ -40,12 +40,10 @@ npm run build && npm start
 | **Week** | 7-day blocks counted from the bet's start date. A bet that starts on a Wednesday has Wednesday-to-Tuesday weeks. The last week is cut short at the end date, if there is one. |
 | **Weekly score** | Score = done days ÷ active days. Active days exclude paused days and days before you joined. The comparison is exact, so 69.9% doesn't pass a 70% mark. A week with no active days is *exempt*. |
 | **Penalty** | When a week ends, it's scored automatically and everyone below the pass mark has the bet's penalty added to the pool. |
-| **Pool** | Starts at 0 each month and grows each time a week is scored. The Pool tab shows the week-by-week ledger and how much each member has paid in, this month and since the bet started. |
+| **Pool** | Starts at 0 and grows each time a week is scored. The Pool tab shows the total, how much each member has put in, and the week-by-week ledger since the last settlement. |
 | **Ranking** | Weekly results rank by score, then done days. Ties share a rank (1, 2, 2, 4). The Leaderboard tab charts every member's weekly score (or rank) with one point per week. |
 | **Streak race** | The top of the Leaderboard tab shows everyone's avatar racing along a track as far as their current streak (check-ins in a row; paused days don't break it). Same streak, same place and lane. |
-| **Which month** | A week belongs to the month it starts in, so a month settles once the last week that started in it is scored (a few days into the next month). |
-| **Monthly payout** | When a month's last week is scored, the pool is split equally between members with a **clean sheet** (no failed week, and at least one scored week). If nobody has one, the best monthly score takes it. Leftover units go to the top scorer. |
-| **Settle-up** | Net balances are reduced to at most n−1 "A pays B" transfers. Either side can mark a transfer paid. |
+| **Settling** | Any member taps Settle. When **every** member has approved, the pool goes back to 0 and the amounts are saved in Settle history. If a new week adds money while a settle is waiting, the approvals reset. Members can take back their approval until the last one approves. |
 
 Only the creator can change the bet settings mid-bet. Changes apply to weeks that haven't been scored yet, and each scored week keeps the pass mark and penalty it was scored with.
 
@@ -61,13 +59,13 @@ Every event goes to the in-app inbox (the bell polls every 30 s). On days you ha
 | Daily reminder at the bet's reminder hour, if you haven't checked in (not on paused days) | ✓ | ✓ one email a day for all your bets |
 | Your check-in was completed (everyone approved) | ✓ | |
 | Weekly results (rank, score, how much the pool grew) | ✓ | |
-| Monthly settlement (who you pay or get paid by) | ✓ | |
+| Settle requested / pool settled | ✓ | |
 
 Email uses any SMTP server (`SMTP_URL`); Gmail with an app password (about 500/day) or Brevo (300/day free) cost nothing and don't need your own domain. Without `SMTP_URL`, emails are logged to the console and to the dev outbox at `/dev/outbox`. Each notification and email has a dedupe key, so nobody gets the same reminder or result twice.
 
 ## How time-based work runs
 
-`src/server/jobs.ts` does idempotent jobs: finalize finished weeks, settle finished months, send due reminders (in-app and email), and delete proof photos that are 3 or more days old. They run:
+`src/server/jobs.ts` does idempotent jobs: finalize finished weeks (which fills the pool), send due reminders (in-app and email), and delete proof photos that are 3 or more days old. They run:
 
 - on every bet page load (catch-up, so the app works even with no scheduler),
 - every 60 s from an in-process scheduler started in `src/instrumentation.ts` (local/long-running servers only; it's off on Vercel),
@@ -75,7 +73,7 @@ Email uses any SMTP server (`SMTP_URL`); Gmail with an app password (about 500/d
 
 Primary keys make double runs harmless. To try time travel, set `FAKE_NOW=2026-12-07T09:00:00Z` before `npm run dev`.
 
-Schema upgrades run automatically on first use (version kept in the `meta` table, see `db.ts`). Version 1 moved weeks from Monday–Sunday to start-date weeks, so it clears scored weeks and settlements and lets the jobs score the history again from the check-ins.
+Schema upgrades run automatically on first use (version kept in the `meta` table, see `db.ts`). Version 1 moved weeks from Monday–Sunday to start-date weeks, so it clears scored weeks and settlements and lets the jobs score the history again from the check-ins. Version 4 replaced the automatic monthly payout with settling by approval.
 
 ## Architecture
 
@@ -84,15 +82,14 @@ src/
   domain/      Pure rules, no I/O, unit tested
     dates.ts         calendar math on YYYY-MM-DD strings, timezone helpers
     scoring.ts       day status, weekly score, pass/fail, ranking, streaks, peer-review verdict
-    periods.ts       7-day weeks from the start date, when they close, which month they settle in
-    settlement.ts    pool split + debt simplification
+    periods.ts       7-day weeks from the start date and when they close
     fingerprint.ts   duplicate-photo detection (difference hash + Hamming distance)
   server/      Data and services (server only)
     db.ts            libSQL client (local file or Turso), schema, migrations, transactions
     repo.ts          SQL queries
     timeline.ts      loads a member's days from the DB and scores them
-    jobs.ts          week finalization, month settlement, reminders
-    pool.ts          monthly pool ledger and per-member contributions
+    jobs.ts          week finalization, reminders, photo expiry
+    pool.ts          current pool, per-member shares, settle approvals and history
     notify.ts        in-app notification service
     email.ts         SMTP (nodemailer) / console provider, daily reminder email
     storage.ts       images on Cloudinary or disk (type sniffed from bytes; proofs served only to members)
@@ -104,7 +101,7 @@ src/
 scripts/seed.ts  demo data
 ```
 
-**Data model:** `users` (avatar, Google id, email reminders), `sessions`, `bets` (`created_by` is the only one who can change it; `allow_screenshots`), `bet_rules`, `memberships` (personal goal), `check_ins` (proof source, fingerprint, removal time), `check_in_votes`, `pauses` (bet-wide), `week_finalizations` and `week_results` (snapshots), `month_settlements`, `month_results`, `transfers`, `notifications`, `email_outbox`.
+**Data model:** `users` (avatar, Google id, email reminders), `sessions`, `bets` (`created_by` is the only one who can change it; `allow_screenshots`), `bet_rules`, `memberships` (personal goal), `check_ins` (proof source, fingerprint, removal time), `check_in_votes`, `pauses` (bet-wide), `week_finalizations` and `week_results` (snapshots; `settlement_id` is empty while a penalty is still in the pool), `pool_settlements`, `settle_approvals`, `notifications`, `email_outbox`.
 
 **Stack:** Next.js 16 (App Router, server actions), React 19, TypeScript, Tailwind 4 (light claymorphism theme, Nunito), SQLite through libSQL (a local file in development, Turso in production), Vitest. Runtime dependencies: `next`, `react`, `react-dom`, `@libsql/client` and `nodemailer`. Cloudinary and Google are called over their REST APIs, with no SDKs.
 
@@ -164,7 +161,7 @@ Uploads are compressed in the browser (well under Vercel's 4.5 MB request limit)
 
 **Next up**
 - Web push / installable PWA, so phone notifications work without email
-- Real payments: UPI deep links (`upi://pay?...`) prefilled from the settle-up list, then Razorpay/Stripe escrow for the pool
+- Real payments: UPI deep links (`upi://pay?...`) prefilled from each member's share of the pool, then Razorpay/Stripe escrow for the pool
 - Leave a bet, remove a member, hand the bet over to another member, regenerate the invite code
 - Email verification and password reset
 - Grace period for yesterday's check-in (e.g. until 6 AM)

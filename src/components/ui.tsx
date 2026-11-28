@@ -197,19 +197,36 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
   );
 }
 
+/** Grindpot's turtle: slow and steady, every day. Same drawing as app/icon.svg (the favicon). */
 export function Logo({ size = 34 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="drop-shadow-[0_6px_8px_rgba(104,86,200,0.35)]">
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="drop-shadow-[0_6px_8px_rgba(104,86,200,0.3)]">
       <defs>
-        <linearGradient id="logo-g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#a395ff" />
-          <stop offset="1" stopColor="#6c5ce7" />
+        <linearGradient id="gp-logo-bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#f1ecff" />
+          <stop offset="1" stopColor="#ddd3ff" />
+        </linearGradient>
+        <linearGradient id="gp-logo-shell" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#5fd08a" />
+          <stop offset="1" stopColor="#2f9e62" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="10" fill="url(#logo-g)" />
-      <rect x="2" y="2" width="28" height="14" rx="8" fill="#fff" opacity="0.16" />
-      <circle cx="12.5" cy="16.5" r="6.2" fill="none" stroke="#fff" strokeWidth="2.6" />
-      <circle cx="19.5" cy="16.5" r="6.2" fill="none" stroke="#fff" strokeWidth="2.6" opacity="0.65" />
+      <rect width="64" height="64" rx="18" fill="url(#gp-logo-bg)" />
+      <g stroke="#23402f" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M9 41 L4.5 43.5 L10 44.5 Z" fill="#8edc9e" />
+        <rect x="13" y="40" width="8" height="11" rx="4" fill="#8edc9e" />
+        <rect x="35" y="40" width="8" height="11" rx="4" fill="#8edc9e" />
+        <path d="M44 38 C46 31, 49 27, 53 27 C58 27, 61 30.5, 61 34.5 C61 38.5, 57.5 41, 53 41 L44 41 Z" fill="#8edc9e" />
+        <path d="M8 41 C8 25, 18 16, 29 16 C40 16, 50 25, 50 41 Z" fill="url(#gp-logo-shell)" />
+        <rect x="6" y="38.5" width="46" height="5.5" rx="2.75" fill="#ffd36b" />
+        <path d="M23 25 L35 25 L39 31.5 L35 38 L23 38 L19 31.5 Z" fill="#9be8b2" strokeWidth="2" />
+        <path d="M23 25 L19.5 19.5 M35 25 L38.5 19.5 M19 31.5 L11 31.5 M39 31.5 L47 31.5" fill="none" strokeWidth="2" />
+      </g>
+      <circle cx="55" cy="32.5" r="2" fill="#23402f" />
+      <circle cx="55.7" cy="31.8" r="0.7" fill="#fff" />
+      <path d="M53.5 37 Q56.5 38.6 59 36.4" fill="none" stroke="#23402f" strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="51.2" cy="35.6" r="1.5" fill="#ff9fb3" opacity="0.8" />
+      <path d="M15 27 C16.5 23.5, 19.5 20.5, 23.5 19.8" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" opacity="0.55" />
     </svg>
   );
 }

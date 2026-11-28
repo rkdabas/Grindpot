@@ -12,7 +12,7 @@ import { all, run, tx } from "../src/server/db";
 import { newId } from "../src/server/ids";
 import { runJobsForBet } from "../src/server/jobs";
 import { notify } from "../src/server/notify";
-import { weekStartOf, weeksOfMonth } from "../src/domain/periods";
+import { weekStartOf } from "../src/domain/periods";
 import { hashPassword } from "../src/server/password";
 import { createBet, createUser, getBet, insertCheckIn, insertPause, setAvatarPath, setVote } from "../src/server/repo";
 import { deleteImage, PROOF_RETENTION_DAYS, saveImage, saveProof } from "../src/server/storage";
@@ -111,7 +111,7 @@ async function main() {
     await tx(async () => {
       await run(`DELETE FROM check_in_votes WHERE voter_id IN (${marks}) OR check_in_id IN (SELECT id FROM check_ins WHERE user_id IN (${marks}) OR bet_id IN ${bets})`, ...u, ...u, ...u);
       await run(`DELETE FROM check_ins WHERE user_id IN (${marks}) OR bet_id IN ${bets}`, ...u, ...u);
-      for (const t of ["pauses", "bet_rules", "week_results", "week_finalizations", "month_results", "month_settlements", "transfers"]) {
+      for (const t of ["pauses", "bet_rules", "week_results", "week_finalizations", "pool_settlements", "settle_approvals"]) {
         await run(`DELETE FROM ${t} WHERE bet_id IN ${bets}`, ...u);
       }
       await run(`DELETE FROM memberships WHERE user_id IN (${marks}) OR bet_id IN ${bets}`, ...u, ...u);
@@ -298,18 +298,13 @@ async function main() {
   }
   await checkIn(sugar.betId, "meera", today, "Homemade lunch, zero sugar", true, 6);
 
-  // ---------- let the jobs score the past weeks and settle finished months ----------
+  // ---------- let the jobs score the past weeks (which fills the pools) ----------
   for (const betId of [gym.betId, sugar.betId]) await runJobsForBet(betId);
 
   // The jobs just ran "now"; move their timestamps to when they would really have happened (right after each week ended).
   const at = (day: Day, hhmm: string) => `${day}T${hhmm}:00.000Z`;
   for (const betId of [gym.betId, sugar.betId]) {
     await run("UPDATE week_finalizations SET finalized_at = date(week_end, '+1 day') || 'T00:40:00.000Z' WHERE bet_id = ?", betId);
-    const bet = (await getBet(betId))!;
-    for (const s of await all<{ month: string }>("SELECT month FROM month_settlements WHERE bet_id = ?", betId)) {
-      const lastWeek = weeksOfMonth(bet, s.month).at(-1)!;
-      await run("UPDATE month_settlements SET settled_at = ? WHERE bet_id = ? AND month = ?", at(addDays(lastWeek, 7), "00:41"), betId, s.month);
-    }
   }
   const betsById = new Map([[gym.betId, (await getBet(gym.betId))!], [sugar.betId, (await getBet(sugar.betId))!]]);
   for (const n of await all<{ id: string; bet_id: string; dedupe_key: string }>(
@@ -319,7 +314,6 @@ async function main() {
     const key = n.dedupe_key;
     let when: string | null = null;
     if (key.startsWith("week:")) when = at(addDays(key.slice(-10), 7), "00:40");
-    if (key.startsWith("month:")) when = at(addDays(weeksOfMonth(betsById.get(n.bet_id)!, key.slice(-7)).at(-1)!, 7), "00:41");
     if (when) await run("UPDATE notifications SET created_at = ? WHERE id = ?", when, n.id);
   }
 
@@ -337,9 +331,23 @@ async function main() {
     await notify({ userIds: [id.kabir], betId: gym.betId, type: "dispute", title: "Meera Iyer disputed your check-in", body: "Gym every day 💪. If enough members agree, it won't count.", link: gymLink });
   }
 
-  // One payment already done, so the pool page shows both states.
-  const firstTransfer = (await all<{ id: string }>("SELECT id FROM transfers WHERE bet_id = ? ORDER BY month, amount DESC LIMIT 1", gym.betId))[0];
-  if (firstTransfer) await run("UPDATE transfers SET status = 'paid', paid_at = ? WHERE id = ?", new Date(now().getTime() - 86_400_000).toISOString(), firstTransfer.id);
+  // The gym group already settled once (everything but the last two scored weeks), so the pool page shows history,
+  // and in the sugar bet Meera has asked to settle, so it shows a request waiting for the others.
+  const gymWeeks = (await all<{ week_start: Day }>("SELECT week_start FROM week_finalizations WHERE bet_id = ? ORDER BY week_start", gym.betId)).map((w) => w.week_start);
+  if (gymWeeks.length > 2) {
+    const upTo = gymWeeks.at(-3)!;
+    const [{ total }] = await all<{ total: number }>("SELECT COALESCE(SUM(penalty), 0) AS total FROM week_results WHERE bet_id = ? AND week_start <= ?", gym.betId, upTo);
+    const settlementId = newId();
+    await run(
+      "INSERT INTO pool_settlements (id, bet_id, total, first_week, last_week, settled_at) VALUES (?, ?, ?, ?, ?, ?)",
+      settlementId, gym.betId, total, gymWeeks[0], upTo, at(addDays(upTo, 8), "14:30"),
+    );
+    await run("UPDATE week_results SET settlement_id = ? WHERE bet_id = ? AND week_start <= ?", settlementId, gym.betId, upTo);
+  }
+  const [{ sugarPool }] = await all<{ sugarPool: number }>("SELECT COALESCE(SUM(penalty), 0) AS sugarPool FROM week_results WHERE bet_id = ?", sugar.betId);
+  if (sugarPool > 0) {
+    await run("INSERT INTO settle_approvals (bet_id, user_id, created_at) VALUES (?, ?, ?)", sugar.betId, id.meera, new Date(now().getTime() - 3_600_000).toISOString());
+  }
 
   // Anything from before this week has already been read.
   await run(
@@ -351,7 +359,7 @@ async function main() {
   const stats = await all<{ n: number; t: string }>(
     `SELECT COUNT(*) AS n, 'check-ins' AS t FROM check_ins WHERE bet_id IN (?, ?)
      UNION ALL SELECT COUNT(*), 'finalized weeks' FROM week_finalizations WHERE bet_id IN (?, ?)
-     UNION ALL SELECT COUNT(*), 'settled months' FROM month_settlements WHERE bet_id IN (?, ?)
+     UNION ALL SELECT COUNT(*), 'pool settlements' FROM pool_settlements WHERE bet_id IN (?, ?)
      UNION ALL SELECT COUNT(*), 'notifications' FROM notifications WHERE bet_id IN (?, ?)`,
     gym.betId, sugar.betId, gym.betId, sugar.betId, gym.betId, sugar.betId, gym.betId, sugar.betId,
   );

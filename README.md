@@ -144,10 +144,10 @@ The first Google sign-in links to an existing account with the same verified ema
 
 Vercel keeps no files between requests, so production uses Turso for the database and Cloudinary for images.
 
-1. **Turso.** Sign up at turso.tech and create a database in the Mumbai region (`aws-ap-south-1`). Copy its URL (`libsql://…`) and create a database token. The tables are created on the first request; there's nothing to import. To bring your local data along instead, the Turso CLI can create the database from `data/grindpot.db`.
+1. **Turso.** Easiest: in Vercel, add the **Turso Cloud** integration and connect it to the project with the **Custom Prefix `TURSO`** (Production and Preview; no database branches). It creates the database and its variables for you. Or create a database yourself at turso.tech (Mumbai, `aws-ap-south-1`), copy its URL (`libsql://…`) and a token, and add them as variables below. The tables are created on the first request; there's nothing to import. To bring your local data along instead, the Turso CLI can create the database from `data/grindpot.db`.
 2. **Vercel.** Import the GitHub repo. Framework: Next.js (detected); no root directory setting needed.
 3. **Environment variables** (Project → Settings → Environment Variables):
-   - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`
+   - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` (skip these if the Turso integration added them; `TURSO_URL`/`TURSO_TOKEN` also work)
    - `CLOUDINARY_URL`
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
    - `APP_URL` = your Vercel URL, e.g. `https://grindpot.vercel.app`

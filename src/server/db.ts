@@ -271,14 +271,19 @@ declare global {
 
 function connect() {
   if (!globalThis.__grindpotDb) {
-    const remote = process.env.TURSO_DATABASE_URL;
+    // The Vercel ↔ Turso integration names variables after its "Custom Prefix" (use TURSO), so accept both spellings.
+    const remote = process.env.TURSO_DATABASE_URL ?? process.env.TURSO_URL;
+    const authToken = process.env.TURSO_AUTH_TOKEN ?? process.env.TURSO_TOKEN;
+    if (!remote && process.env.VERCEL) {
+      throw new Error("Database isn't connected: set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN (or connect the Turso integration with the prefix TURSO).");
+    }
     let url = remote;
     if (!url) {
       const file = process.env.DATABASE_PATH ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data", "grindpot.db");
       fs.mkdirSync(path.dirname(file), { recursive: true });
       url = `file:${file}`;
     }
-    const client = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
+    const client = createClient({ url, authToken });
     const ready = init(client, !remote).catch((err) => {
       globalThis.__grindpotDb = undefined; // let the next request try again
       throw err;

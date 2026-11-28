@@ -28,6 +28,9 @@ export interface EmailInput {
   dedupeKey?: string;
 }
 
+/** Reserved domains that never receive mail (RFC 2606/6761), like the demo accounts' @demo.test. */
+const UNDELIVERABLE = /@([^@]+\.)?(test|example|invalid|localhost)$|@example\.(com|net|org)$/i;
+
 /** Sends (or logs) an email. Returns false when it was skipped as a duplicate. */
 export async function sendEmail(e: EmailInput): Promise<boolean> {
   const id = newId();
@@ -42,7 +45,10 @@ export async function sendEmail(e: EmailInput): Promise<boolean> {
 
   let status = "logged";
   let error: string | null = null;
-  if (provider === "smtp") {
+  if (provider === "smtp" && UNDELIVERABLE.test(e.to)) {
+    // Demo accounts (…@demo.test) and other reserved domains can't receive mail; bouncing hurts the sender's reputation.
+    status = "skipped";
+  } else if (provider === "smtp") {
     try {
       await getTransport().sendMail({ from: process.env.EMAIL_FROM ?? "Grindpot <no-reply@localhost>", to: e.to, subject: e.subject, text: e.text, html: e.html });
       status = "sent";

@@ -53,6 +53,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           </div>
         </header>
         <main className="mx-auto max-w-5xl px-4 py-6 sm:py-8">{children}</main>
+        <footer className="mx-auto flex max-w-5xl flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 pt-2 pb-8 text-xs text-muted">
+          <span>© {new Date().getFullYear()} Grindpot · play money only</span>
+          <Link href="/privacy" className="font-bold hover:text-fg">Privacy</Link>
+          <Link href="/terms" className="font-bold hover:text-fg">Terms</Link>
+        </footer>
         {/* Vercel Web Analytics (cookieless page views). Its script only exists on Vercel, so skip it elsewhere. */}
         {process.env.VERCEL && <Analytics />}
       </body>

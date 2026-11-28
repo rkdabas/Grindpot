@@ -1,0 +1,160 @@
+@import "tailwindcss";
+
+/* Light, pastel claymorphism: soft puffy surfaces with an outer drop shadow plus an inner
+   highlight (top-left) and inner shade (bottom-right), big radii, and candy-coloured accents. */
+
+:root {
+  color-scheme: light;
+  --bg: #f6f3fb;
+  --surface: #fffdfc;
+  --surface-2: #f3effb;
+  --border: #e8e3f4;
+  --fg: #2b2840;
+  --muted: #6e6987;
+  --accent: #7c6cf2;
+  --accent-hover: #6b5ae6;
+  --accent-fg: #ffffff;
+  --accent-soft: #ece8ff;
+  --ok: #1d7a4b;
+  --ok-solid: #34b874;
+  --ok-soft: #dcf6e8;
+  --bad: #c03752;
+  --bad-solid: #ee6b85;
+  --bad-soft: #ffe4ea;
+  --warn: #965800;
+  --warn-solid: #f4ae3d;
+  --warn-soft: #fff0d2;
+  --pause: #2e68a6;
+  --pause-soft: #dfedff;
+  /* Shadow tint: a violet so shadows look like coloured clay, not grey. */
+  --clay-shade: 104, 86, 200;
+  /* Chart series, in fixed order (validated for colour-blind separation on this surface). */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-6: #008300;
+  --series-7: #6250d6;
+  --series-8: #e34948;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-ok-solid: var(--ok-solid);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad: var(--bad);
+  --color-bad-solid: var(--bad-solid);
+  --color-bad-soft: var(--bad-soft);
+  --color-warn: var(--warn);
+  --color-warn-solid: var(--warn-solid);
+  --color-warn-soft: var(--warn-soft);
+  --color-pause: var(--pause);
+  --color-pause-soft: var(--pause-soft);
+  --font-sans: var(--font-nunito), ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+  }
+  html {
+    color-scheme: light;
+  }
+  body {
+    color: var(--fg);
+    background:
+      radial-gradient(55rem 38rem at 8% -12%, #e8e1ff 0%, transparent 60%),
+      radial-gradient(45rem 30rem at 100% 0%, #ffe5f0 0%, transparent 58%),
+      radial-gradient(50rem 36rem at 60% 115%, #ddf1ff 0%, transparent 60%),
+      var(--bg);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+  }
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+}
+
+@layer components {
+  /* Raised clay surface (cards, header). */
+  .clay {
+    background: var(--surface);
+    border-radius: 28px;
+    box-shadow:
+      0 22px 44px -24px rgba(var(--clay-shade), 0.35),
+      10px 10px 24px rgba(var(--clay-shade), 0.08),
+      inset -6px -6px 14px rgba(var(--clay-shade), 0.06),
+      inset 6px 6px 14px rgba(255, 255, 255, 0.95);
+  }
+  /* Smaller raised clay (tiles, chips, secondary buttons). */
+  .clay-sm {
+    background: var(--surface);
+    box-shadow:
+      0 10px 18px -10px rgba(var(--clay-shade), 0.35),
+      inset -3px -3px 7px rgba(var(--clay-shade), 0.07),
+      inset 3px 3px 7px rgba(255, 255, 255, 0.95);
+  }
+  /* Pressed-in clay (inputs, wells, tab tracks). */
+  .clay-inset {
+    background: #f5f2fd;
+    box-shadow:
+      inset 4px 4px 9px rgba(var(--clay-shade), 0.12),
+      inset -4px -4px 9px rgba(255, 255, 255, 0.95);
+  }
+  /* Candy fill for coloured blobs (day dots, avatars, primary buttons): a soft top-left highlight. */
+  .candy {
+    box-shadow:
+      0 6px 12px -6px rgba(var(--clay-shade), 0.45),
+      inset 2px 2px 4px rgba(255, 255, 255, 0.45),
+      inset -2px -3px 5px rgba(0, 0, 0, 0.12);
+  }
+
+  .input {
+    background: #f5f2fd;
+    box-shadow:
+      inset 4px 4px 9px rgba(var(--clay-shade), 0.12),
+      inset -4px -4px 9px rgba(255, 255, 255, 0.95);
+    @apply w-full rounded-2xl border border-transparent px-3.5 py-2.5 text-[15px] text-fg outline-none transition placeholder:text-muted/70 focus:border-accent/40 focus:ring-4 focus:ring-accent/15 disabled:opacity-70;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-semibold text-fg;
+  }
+  .hint {
+    @apply mt-1 text-xs text-muted;
+  }
+}
+
+@keyframes race-run {
+  from {
+    left: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

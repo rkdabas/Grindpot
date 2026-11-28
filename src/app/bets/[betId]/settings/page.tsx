@@ -1,0 +1,129 @@
+import { updateBetAction, updateGoalAction } from "@/actions/bets";
+import { addRuleAction, removeRuleAction } from "@/actions/rules";
+import { BetForm } from "@/components/BetForm";
+import { ActionForm, CopyButton, SubmitButton } from "@/components/forms";
+import { Badge, Card, CardHeader, Notice } from "@/components/ui";
+import { UserAvatar } from "@/components/UserAvatar";
+import { formatDay } from "@/domain/dates";
+import { isCreator, loadBetPage } from "@/server/access";
+import { betToday, listMembers, listRules, MAX_RULE_LENGTH, MAX_RULES } from "@/server/repo";
+
+export default async function SettingsPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ betId: string }>;
+  searchParams: Promise<{ created?: string }>;
+}) {
+  const { user, bet, member } = await loadBetPage((await params).betId);
+  const created = (await searchParams).created === "1";
+  const members = await listMembers(bet.id);
+  const creator = isCreator(bet, user.id);
+  const creatorName = members.find((m) => m.user_id === bet.created_by)?.name ?? "the creator";
+  const rules = await listRules(bet.id);
+  const joinPath = `/join/${bet.invite_code}`;
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="min-w-0 space-y-5">
+        {created && <Notice tone="ok">🎉 Bet created! Share the invite code below so your friends can join.</Notice>}
+
+        <Card>
+          <CardHeader title="Invite friends" subtitle="Anyone with the code or link can join this bet." />
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="rounded-xl bg-surface-2 px-4 py-2 font-mono text-2xl font-bold tracking-[0.3em]">{bet.invite_code}</span>
+            <CopyButton text={bet.invite_code} label="Copy code" />
+            <CopyButton text={joinPath} label="Copy invite link" />
+          </div>
+        </Card>
+
+        <Card id="rules">
+          <CardHeader
+            title="House rules"
+            subtitle={creator ? "Add the rules everyone has to follow. Members are notified when you add or remove one." : `Only ${creatorName}, who created this bet, can change the rules.`}
+          />
+          {rules.length === 0 ? (
+            <p className="text-sm text-muted">No house rules yet.</p>
+          ) : (
+            <ol className="divide-y rounded-xl border">
+              {rules.map((r, i) => (
+                <li key={r.id} className="flex items-start gap-3 px-3 py-2.5 text-sm">
+                  <span className="w-5 shrink-0 pt-0.5 text-right text-xs font-semibold text-muted tabular-nums">{i + 1}.</span>
+                  <span className="min-w-0 flex-1 break-words">{r.text}</span>
+                  {creator && (
+                    <form action={removeRuleAction.bind(null, bet.id, r.id)}>
+                      <SubmitButton variant="ghost" size="sm" pendingText="…">Remove</SubmitButton>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+          {creator && rules.length < MAX_RULES && (
+            <ActionForm action={addRuleAction.bind(null, bet.id)} className="mt-3" resetOnSuccess>
+              <div className="flex gap-2">
+                <input name="text" required maxLength={MAX_RULE_LENGTH} placeholder="e.g. The photo must show the gym clock" className="input" aria-label="New rule" />
+                <SubmitButton variant="secondary" pendingText="Adding…">Add rule</SubmitButton>
+              </div>
+            </ActionForm>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Bet settings"
+            subtitle={creator ? "The pass mark and penalty apply to weeks that haven't been scored yet." : `Only ${creatorName}, who created this bet, can change these.`}
+          />
+          <BetForm
+            action={updateBetAction.bind(null, bet.id)}
+            creating={false}
+            minDate={betToday(bet)}
+            submitLabel="Save settings"
+            disabled={!creator}
+            defaults={{
+              name: bet.name,
+              goal: bet.goal,
+              start_date: bet.start_date,
+              end_date: bet.end_date,
+              threshold_pct: bet.threshold_pct,
+              penalty_amount: bet.penalty_amount,
+              currency: bet.currency,
+              require_proof: !!bet.require_proof,
+              allow_screenshots: !!bet.allow_screenshots,
+              reminder_hour: bet.reminder_hour,
+            }}
+          />
+          <p className="mt-4 text-xs text-muted">
+            Started {formatDay(bet.start_date)} · timezone {bet.timezone}
+          </p>
+        </Card>
+      </div>
+
+      <aside className="space-y-5">
+        <Card>
+          <CardHeader title="Your personal goal" subtitle="Optional. Shown next to your name, e.g. 'Leg day Mon/Thu'." />
+          <ActionForm action={updateGoalAction.bind(null, bet.id)}>
+            <input name="goal" maxLength={200} defaultValue={member.goal ?? ""} placeholder={bet.goal} className="input" />
+            <SubmitButton variant="secondary" size="sm">Save goal</SubmitButton>
+          </ActionForm>
+        </Card>
+
+        <Card>
+          <CardHeader title={`Members · ${members.length}`} />
+          <ul className="space-y-3">
+            {members.map((m) => (
+              <li key={m.user_id} className="flex items-center gap-2.5">
+                <UserAvatar name={m.name} id={m.user_id} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{m.name}</div>
+                  <div className="truncate text-xs text-muted">Joined {formatDay(m.joined_on)}{m.goal ? ` · ${m.goal}` : ""}</div>
+                </div>
+                {m.user_id === bet.created_by && <Badge>Creator</Badge>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </aside>
+    </div>
+  );
+}

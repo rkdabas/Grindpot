@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cx } from "./ui";
 
 export function TabNav({ betId }: { betId: string }) {
@@ -41,8 +41,51 @@ export function TabNav({ betId }: { betId: string }) {
   );
 }
 
-/** Bell icon with an unread count that refreshes every 30 seconds. */
-export function UnreadBell({ initial }: { initial: number }) {
+const ICONS: Record<string, ReactNode> = {
+  home: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />,
+  activity: (
+    <>
+      <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </>
+  ),
+  bets: (
+    <>
+      <rect x="3" y="4" width="18" height="6" rx="2" />
+      <rect x="3" y="14" width="18" height="6" rx="2" />
+    </>
+  ),
+  create: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 8v8M8 12h8" />
+    </>
+  ),
+};
+
+const NAV = [
+  { href: "/", label: "Home", icon: "home" },
+  { href: "/activity", label: "Activity", icon: "activity" },
+  { href: "/bets", label: "Bets", icon: "bets" },
+  { href: "/bets/new", label: "Create bet", icon: "create" },
+] as const;
+
+function isActive(href: string, path: string) {
+  if (href === "/") return path === "/";
+  if (href === "/bets") return path === "/bets" || (path.startsWith("/bets/") && path !== "/bets/new");
+  return path === href || path.startsWith(href + "/");
+}
+
+function Icon({ name, className }: { name: string; className?: string }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className={className}>
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+/** Unread count, refreshed every 30 seconds. */
+function useUnread(initial: number) {
   const [count, setCount] = useState(initial);
   useEffect(() => setCount(initial), [initial]);
   useEffect(() => {
@@ -56,21 +99,76 @@ export function UnreadBell({ initial }: { initial: number }) {
     }, 30_000);
     return () => clearInterval(id);
   }, []);
+  return count;
+}
+
+const Dot = ({ count, className }: { count: number; className?: string }) =>
+  count > 0 ? (
+    <span className={cx("candy min-w-4 rounded-full bg-bad-solid px-1 text-center text-[10px] leading-4 font-extrabold text-white", className)}>
+      {count > 99 ? "99+" : count}
+    </span>
+  ) : null;
+
+/** Main navigation in the header, on wide screens. */
+export function AppNav({ unread }: { unread: number }) {
+  const path = usePathname();
+  const count = useUnread(unread);
   return (
-    <Link
-      href="/notifications"
-      aria-label={`Notifications${count ? `, ${count} unread` : ""}`}
-      className="relative inline-flex h-10 w-10 items-center justify-center rounded-2xl text-muted transition hover:bg-accent-soft hover:text-accent"
-    >
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
-        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
-      </svg>
-      {count > 0 && (
-        <span className="candy absolute top-0.5 right-0.5 min-w-4 rounded-full bg-bad-solid px-1 text-center text-[10px] leading-4 font-extrabold text-white">
-          {count > 99 ? "99+" : count}
-        </span>
-      )}
-    </Link>
+    <nav aria-label="Main" className="hidden md:block">
+        <ul className="clay-inset flex items-center gap-1 rounded-[18px] p-1">
+          {NAV.map((item) => {
+            const active = isActive(item.href, path);
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  prefetch
+                  aria-current={active ? "page" : undefined}
+                  className={cx(
+                    "relative flex items-center gap-1.5 rounded-[14px] px-3 py-1.5 text-sm font-bold transition",
+                    active ? "clay-sm text-accent" : "text-muted hover:text-fg",
+                  )}
+                >
+                  <Icon name={item.icon} className="h-4 w-4" />
+                  {item.label}
+                  {item.icon === "activity" && <Dot count={count} />}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+    </nav>
+  );
+}
+
+/** The same navigation as a bottom tab bar on phones. Render it outside the header (the header's blur would trap it). */
+export function MobileTabBar({ unread }: { unread: number }) {
+  const path = usePathname();
+  const count = useUnread(unread);
+  return (
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
+        <ul className="clay mx-auto grid max-w-md grid-cols-4 rounded-[24px] bg-surface/95 p-1.5 backdrop-blur">
+          {NAV.map((item) => {
+            const active = isActive(item.href, path);
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  prefetch
+                  aria-current={active ? "page" : undefined}
+                  className={cx(
+                    "relative flex flex-col items-center gap-0.5 rounded-[18px] py-1.5 text-[11px] font-bold transition",
+                    active ? "clay-inset text-accent" : "text-muted",
+                  )}
+                >
+                  <Icon name={item.icon} />
+                  {item.label}
+                  {item.icon === "activity" && <Dot count={count} className="absolute top-0.5 right-[calc(50%-20px)]" />}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
   );
 }

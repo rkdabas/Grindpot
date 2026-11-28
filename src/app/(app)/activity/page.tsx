@@ -7,7 +7,7 @@ import { requireUser } from "@/server/auth";
 import { now } from "@/server/clock";
 import { listNotifications } from "@/server/notify";
 
-export const metadata = { title: "Notifications" };
+export const metadata = { title: "Activity" };
 
 const ICON: Record<string, string> = {
   member_joined: "👋",
@@ -25,7 +25,7 @@ const ICON: Record<string, string> = {
   transfer_paid: "✅",
 };
 
-export default async function NotificationsPage() {
+export default async function ActivityPage() {
   const user = await requireUser();
   const items = await listNotifications(user.id);
   const unread = items.filter((n) => !n.read_at).length;
@@ -35,7 +35,7 @@ export default async function NotificationsPage() {
     <div className="mx-auto max-w-2xl">
       <div className="mb-5 flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Notifications</h1>
+          <h1 className="text-3xl font-extrabold tracking-tight">Activity</h1>
           <p className="text-sm text-muted">{unread ? `${unread} unread` : "You're all caught up."}</p>
         </div>
         {unread > 0 && (

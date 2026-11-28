@@ -1,124 +1,147 @@
 import Link from "next/link";
 import { after } from "next/server";
-import { findBetByCode } from "@/actions/bets";
-import { ActionForm, SubmitButton } from "@/components/forms";
-import { Badge, btn, Card, DayDot, EmptyState, Notice } from "@/components/ui";
-import { UserAvatar } from "@/components/UserAvatar";
-import { formatMonth, weekdayLetter } from "@/domain/dates";
-import { weekNumber } from "@/domain/periods";
-import { formatMoney } from "@/lib/format";
+import { Badge, btn, Card, CardHeader, EmptyState, Notice } from "@/components/ui";
+import { addDays, formatShort } from "@/domain/dates";
+import { timeAgo } from "@/lib/format";
 import { getCurrentUser } from "@/server/auth";
+import { now } from "@/server/clock";
 import { catchUpJobsForBet } from "@/server/jobs";
-import { openMonth, poolLedger } from "@/server/pool";
-import { currentWeek, listMembers, listMyBets } from "@/server/repo";
-import { weekBoard } from "@/server/timeline";
+import { listNotifications } from "@/server/notify";
+import { betToday, getPausedDay, listCheckIns, listMyBets } from "@/server/repo";
 
+type TodayState = "todo" | "awaiting" | "done" | "rejected" | "paused" | "not_started" | "ended";
+
+const STATE_BADGE: Record<TodayState, { tone: "ok" | "warn" | "bad" | "pause" | "neutral"; label: string }> = {
+  todo: { tone: "warn", label: "Check in today" },
+  awaiting: { tone: "warn", label: "Awaiting approval" },
+  done: { tone: "ok", label: "Completed ✓" },
+  rejected: { tone: "bad", label: "Proof rejected" },
+  paused: { tone: "pause", label: "Paused today" },
+  not_started: { tone: "neutral", label: "Starts soon" },
+  ended: { tone: "neutral", label: "Ended" },
+};
+
+/** Home: what needs doing today across all your bets, what's waiting for your approval, and the latest activity. */
 export default async function Home({ searchParams }: { searchParams: Promise<{ deleted?: string }> }) {
   const user = await getCurrentUser();
   if (!user) return <Landing />;
   const deleted = (await searchParams).deleted?.slice(0, 80);
 
-  // Only the bets this user is a member of (created or joined).
   const bets = await listMyBets(user.id);
   after(() => Promise.all(bets.map((b) => catchUpJobsForBet(b.id))));
 
-  const cards = await Promise.all(
-    bets.map(async (bet) => {
-      const { today, from } = currentWeek(bet);
-      const month = openMonth(bet, today);
-      const members = await listMembers(bet.id);
-      const [board, ledger] = await Promise.all([weekBoard(bet, members, from, today), poolLedger(bet, month)]);
-      const me = board.find((r) => r.member.user_id === user.id)!;
-      const pool = ledger.filter((w) => w.scored).at(-1)?.total ?? 0;
-      const todayStatus = me.days.find((d) => d.day === today)?.status;
-      return { bet, today, members, me, month, pool, todayStatus, week: weekNumber(bet, from) };
-    }),
-  );
+  const [rows, activity] = await Promise.all([
+    Promise.all(
+      bets.map(async (bet) => {
+        const today = betToday(bet);
+        const [paused, recent] = await Promise.all([getPausedDay(bet.id, today), listCheckIns(bet, addDays(today, -6), today, user.id)]);
+        const mine = recent.find((c) => c.user_id === user.id && c.day === today);
+        const state: TodayState =
+          today < bet.start_date ? "not_started"
+          : bet.end_date && today > bet.end_date ? "ended"
+          : paused ? "paused"
+          : !mine ? "todo"
+          : mine.review === "rejected" ? "rejected"
+          : mine.review === "awaiting" ? "awaiting"
+          : "done";
+        const toReview = recent.filter((c) => c.review === "awaiting" && c.reviewers.includes(user.id) && c.my_vote === null);
+        return { bet, state, toReview };
+      }),
+    ),
+    listNotifications(user.id, 6),
+  ]);
+  const todo = rows.filter((r) => r.state === "todo" || r.state === "rejected").length;
+  const reviews = rows.flatMap((r) => r.toReview.map((c) => ({ ...c, bet: r.bet })));
+  const ts = now().getTime();
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {deleted && <Notice tone="neutral">🗑️ &ldquo;{deleted}&rdquo; was deleted.</Notice>}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Hey {user.name.split(" ")[0]} 👋</h1>
-          <p className="text-muted">
-            {cards.filter((c) => c.todayStatus === "today").length
-              ? "You still have check-ins to post today."
-              : bets.length
-                ? "You're all caught up for today."
-                : "Start a bet with your friends, or join one."}
-          </p>
-        </div>
-        <Link href="/bets/new" className={btn("primary")}>+ New bet</Link>
+      <div>
+        <h1 className="text-3xl font-extrabold tracking-tight">Hey {user.name.split(" ")[0]} 👋</h1>
+        <p className="text-muted">
+          {bets.length === 0
+            ? "Start a bet with your friends, or join one with an invite code."
+            : todo
+              ? `${todo} check-in${todo === 1 ? "" : "s"} left for today.`
+              : "You're all caught up for today."}
+        </p>
       </div>
 
-      {cards.length === 0 ? (
-        <EmptyState title="No bets yet" action={<Link href="/bets/new" className={btn("primary")}>Create your first bet</Link>}>
-          Pick a daily goal, invite friends with a code, and post proof every day. Fall below the weekly mark and you pay into the pool.
+      {bets.length === 0 ? (
+        <EmptyState
+          title="No bets yet"
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Link href="/bets/new" className={btn("primary")}>Create a bet</Link>
+              <Link href="/bets" className={btn("secondary")}>Join with a code</Link>
+            </div>
+          }
+        >
+          Pick a daily goal, invite friends, and post proof every day. Fall below the weekly mark and you pay into the pool.
         </EmptyState>
       ) : (
-        <section>
-        <h2 className="mb-3 text-sm font-bold text-muted">Your bets · {cards.length}</h2>
-        <div className="grid gap-5 md:grid-cols-2">
-          {cards.map(({ bet, today, members, me, month, pool, todayStatus, week }) => (
-            <Link key={bet.id} href={`/bets/${bet.id}`} prefetch className="group">
-              <Card className="h-full transition duration-200 group-hover:-translate-y-1">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="truncate text-lg font-extrabold">{bet.name}</h2>
-                    <p className="line-clamp-1 text-sm text-muted">{bet.goal}</p>
-                  </div>
-                  {today < bet.start_date ? (
-                    <Badge>Starts soon</Badge>
-                  ) : bet.end_date && today > bet.end_date ? (
-                    <Badge>Ended</Badge>
-                  ) : todayStatus === "done" ? (
-                    <Badge tone="ok">Completed today ✓</Badge>
-                  ) : todayStatus === "pending" ? (
-                    <Badge tone="warn">Awaiting approval</Badge>
-                  ) : todayStatus === "paused" ? (
-                    <Badge tone="pause">Paused today</Badge>
-                  ) : todayStatus === "rejected" ? (
-                    <Badge tone="bad">Proof rejected</Badge>
-                  ) : (
-                    <Badge tone="warn">Check in today</Badge>
-                  )}
-                </div>
-                <div className="mt-4 flex gap-1.5">
-                  {me.days.map((d) => (
-                    <DayDot key={d.day} status={d.status} label={weekdayLetter(d.day)} />
-                  ))}
-                </div>
-                <div className="mt-4 flex items-center justify-between text-sm">
-                  <div className="flex -space-x-2">
-                    {members.slice(0, 5).map((m) => (
-                      <span key={m.user_id} className="rounded-full ring-2 ring-surface">
-                        <UserAvatar name={m.name} id={m.user_id} size={26} />
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="min-w-0 space-y-5">
+            <Card>
+              <CardHeader title="Today" action={<Link href="/bets" className={btn("ghost", "sm")}>All bets →</Link>} />
+              <ul className="space-y-2">
+                {rows.map(({ bet, state }) => (
+                  <li key={bet.id}>
+                    <Link href={`/bets/${bet.id}`} prefetch className="clay-inset flex items-center justify-between gap-3 rounded-2xl px-4 py-3 transition hover:brightness-[0.98]">
+                      <span className="min-w-0">
+                        <span className="block truncate font-bold">{bet.name}</span>
+                        <span className="block truncate text-xs text-muted">{bet.goal}</span>
                       </span>
-                    ))}
-                  </div>
-                  <div className="text-right text-muted">
-                    <span className="font-medium text-fg">{me.pct === null ? "–" : `${me.pct}%`}</span> in week {week}
-                    {me.rank && <> · #{me.rank}</>} · {formatMonth(month).split(" ")[0]} pool{" "}
-                    <span className="font-medium text-fg">{formatMoney(pool, bet.currency)}</span>
-                  </div>
-                </div>
-              </Card>
-            </Link>
-          ))}
-        </div>
-        </section>
-      )}
+                      <Badge tone={STATE_BADGE[state].tone}>{STATE_BADGE[state].label}</Badge>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Card>
 
-      <Card className="max-w-md">
-        <h2 className="font-semibold">Got an invite code?</h2>
-        <ActionForm action={findBetByCode} className="mt-3">
-          <div className="flex gap-2">
-            <input name="code" required placeholder="e.g. K7Q2XM" maxLength={12} className="input uppercase tracking-widest placeholder:normal-case placeholder:tracking-normal" />
-            <SubmitButton variant="secondary">Join</SubmitButton>
+            <Card>
+              <CardHeader
+                title="Waiting for your approval"
+                subtitle={reviews.length ? "A check-in turns green once everyone approves it." : undefined}
+                action={reviews.length > 0 ? <Badge tone="warn">{reviews.length}</Badge> : undefined}
+              />
+              {reviews.length === 0 ? (
+                <p className="text-sm text-muted">Nothing to review right now.</p>
+              ) : (
+                <ul className="divide-y">
+                  {reviews.slice(0, 8).map((c) => (
+                    <li key={c.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                      <span className="min-w-0 truncate">
+                        <b>{c.user_name}</b> <span className="text-muted">· {c.bet.name} · {formatShort(c.day)}</span>
+                      </span>
+                      <Link href={`/bets/${c.bet.id}#feed`} className={btn("secondary", "sm")}>Review</Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
           </div>
-        </ActionForm>
-      </Card>
+
+          <Card>
+            <CardHeader title="Recent activity" action={<Link href="/activity" className={btn("ghost", "sm")}>See all →</Link>} />
+            {activity.length === 0 ? (
+              <p className="text-sm text-muted">No activity yet.</p>
+            ) : (
+              <ul className="space-y-3">
+                {activity.map((n) => (
+                  <li key={n.id} className="text-sm">
+                    <Link href={`/notifications/open/${n.id}`} className="block rounded-xl transition hover:text-accent">
+                      <span className={n.read_at ? "font-semibold" : "font-extrabold"}>{n.title}</span>
+                      <span className="block truncate text-xs text-muted">{n.body} · {timeAgo(n.created_at, ts)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // The notification feed moved to /activity; redirect old links before any rendering.
+  async redirects() {
+    return [{ source: "/notifications", destination: "/activity", permanent: true }];
+  },
   // Load these from node_modules at runtime instead of bundling them (libSQL ships native binaries for local files).
   serverExternalPackages: ["nodemailer", "@libsql/client", "libsql"],
   experimental: {

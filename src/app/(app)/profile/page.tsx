@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { logout } from "@/actions/auth";
 import { removeAvatar, sendTestEmail, updateAvatar, updateProfile } from "@/actions/misc";
 import { AvatarUpload } from "@/components/AvatarUpload";
 import { ActionForm, SubmitButton } from "@/components/forms";
@@ -16,7 +17,12 @@ export default async function ProfilePage() {
 
   return (
     <div className="mx-auto max-w-xl space-y-5">
-      <h1 className="text-3xl font-extrabold tracking-tight">Your profile</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-3xl font-extrabold tracking-tight">Your profile</h1>
+        <form action={logout}>
+          <SubmitButton variant="secondary" size="sm" pendingText="Logging out…">Log out</SubmitButton>
+        </form>
+      </div>
 
       <Card>
         <CardHeader title="Profile photo" subtitle={storageProvider() === "cloudinary" ? "Stored on Cloudinary." : "Stored on this server."} />

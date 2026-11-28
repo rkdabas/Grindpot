@@ -118,5 +118,5 @@ export async function deleteBetAction(betId: string): Promise<void> {
     body: `${user.name} deleted the bet, along with its check-ins, scores and pool.`,
   });
   revalidatePath("/", "layout");
-  redirect(`/?deleted=${encodeURIComponent(bet.name)}`);
+  redirect(`/bets?deleted=${encodeURIComponent(bet.name)}`);
 }

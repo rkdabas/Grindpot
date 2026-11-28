@@ -1,3 +1,4 @@
+import { Analytics } from "@vercel/analytics/next";
 import type { Metadata, Viewport } from "next";
 import { Nunito } from "next/font/google";
 import Link from "next/link";
@@ -52,6 +53,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           </div>
         </header>
         <main className="mx-auto max-w-5xl px-4 py-6 sm:py-8">{children}</main>
+        {/* Vercel Web Analytics (cookieless page views). Its script only exists on Vercel, so skip it elsewhere. */}
+        {process.env.VERCEL && <Analytics />}
       </body>
     </html>
   );

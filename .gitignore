@@ -9,3 +9,6 @@ uploads/
 
 # Editor config with machine-specific paths
 .cursor/
+.vercel
+.env*
+!.env.example

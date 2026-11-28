@@ -27,16 +27,19 @@ export default async function BetTodayPage({
   const showAll = (await searchParams).feed === "all";
   const { today, from: weekStart } = currentWeek(bet);
   const lastDay = weekEnd(weekStart, bet);
-  const members = await listMembers(bet.id);
-  const board = await weekBoard(bet, members, weekStart, today);
-  const recent = await listCheckIns(bet, addDays(today, -13), today, user.id);
-  const feed = showAll ? recent : recent.filter((c) => c.day >= addDays(today, -2));
-  const finalized = new Set((await listFinalizedWeeks(bet.id)).map((w) => w.week_start));
   const poolMonth = openMonth(bet, today);
-  const ledger = await poolLedger(bet, poolMonth);
+  const members = await listMembers(bet.id);
+  const [board, recent, finalizedWeeks, ledger, rules] = await Promise.all([
+    weekBoard(bet, members, weekStart, today),
+    listCheckIns(bet, addDays(today, -13), today, user.id),
+    listFinalizedWeeks(bet.id),
+    poolLedger(bet, poolMonth),
+    listRules(bet.id),
+  ]);
+  const feed = showAll ? recent : recent.filter((c) => c.day >= addDays(today, -2));
+  const finalized = new Set(finalizedWeeks.map((w) => w.week_start));
   const scoredWeeks = ledger.filter((w) => w.scored);
   const pool = scoredWeeks.at(-1)?.total ?? 0;
-  const rules = await listRules(bet.id);
   const creator = isCreator(bet, user.id);
   const postedToday = board.filter((r) => ["done", "pending", "rejected"].includes(r.days.find((d) => d.day === today)?.status ?? "")).length;
   const names = new Map(members.map((m) => [m.user_id, m.user_id === user.id ? "you" : m.name.split(" ")[0]]));

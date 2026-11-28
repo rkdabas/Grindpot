@@ -18,6 +18,7 @@ const ICON: Record<string, string> = {
   pause: "⏸️",
   rest_day: "⏸️",
   rules_changed: "📜",
+  bet_deleted: "🗑️",
   reminder: "⏰",
   week_results: "🏆",
   month_settled: "💸",

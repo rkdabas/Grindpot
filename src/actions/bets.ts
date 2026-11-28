@@ -8,8 +8,9 @@ import { isCreator, requireMember } from "@/server/access";
 import { requireUser } from "@/server/auth";
 import { now } from "@/server/clock";
 import { notify } from "@/server/notify";
+import { deleteImage } from "@/server/storage";
 import {
-  addMember, betToday, createBet, getBetByCode, getMembership, listMembers, MAX_RULE_LENGTH, MAX_RULES, setMemberGoal, updateBet,
+  addMember, betToday, createBet, deleteBet, getBetByCode, getMembership, listMembers, MAX_RULE_LENGTH, MAX_RULES, setMemberGoal, updateBet,
   type BetInput,
 } from "@/server/repo";
 
@@ -100,4 +101,22 @@ export async function joinBet(code: string): Promise<void> {
     });
   }
   redirect(`/bets/${bet.id}`);
+}
+
+/** Creator only: permanently delete the bet for everyone (the UI asks to confirm first). */
+export async function deleteBetAction(betId: string): Promise<void> {
+  const { user, bet } = await requireMember(betId);
+  if (!isCreator(bet, user.id)) return;
+  const others = (await listMembers(bet.id)).map((m) => m.user_id).filter((id) => id !== user.id);
+  const photos = await deleteBet(bet.id);
+  await Promise.allSettled(photos.map((p) => deleteImage(p)));
+  await notify({
+    userIds: others,
+    betId: null,
+    type: "bet_deleted",
+    title: `${bet.name} was deleted`,
+    body: `${user.name} deleted the bet, along with its check-ins, scores and pool.`,
+  });
+  revalidatePath("/", "layout");
+  redirect(`/?deleted=${encodeURIComponent(bet.name)}`);
 }

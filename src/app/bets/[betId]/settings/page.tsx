@@ -1,6 +1,7 @@
-import { updateBetAction, updateGoalAction } from "@/actions/bets";
+import { deleteBetAction, updateBetAction, updateGoalAction } from "@/actions/bets";
 import { addRuleAction, removeRuleAction } from "@/actions/rules";
 import { BetForm } from "@/components/BetForm";
+import { DeleteBetButton } from "@/components/DeleteBetButton";
 import { ActionForm, CopyButton, SubmitButton } from "@/components/forms";
 import { Badge, Card, CardHeader, Notice } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
@@ -123,6 +124,13 @@ export default async function SettingsPage({
             ))}
           </ul>
         </Card>
+
+        {creator && (
+          <Card>
+            <CardHeader title="Danger zone" subtitle="Deleting the bet removes it for every member. You'll be asked to confirm." />
+            <DeleteBetButton action={deleteBetAction.bind(null, bet.id)} betName={bet.name} members={members.length} />
+          </Card>
+        )}
       </aside>
     </div>
   );

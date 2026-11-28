@@ -13,6 +13,7 @@ export type NotificationType =
   | "approved"
   | "pause"
   | "rules_changed"
+  | "bet_deleted"
   | "reminder"
   | "week_results"
   | "month_settled"

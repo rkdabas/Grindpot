@@ -17,17 +17,31 @@ import {
 } from "./repo";
 import { deleteImage, PROOF_RETENTION_DAYS } from "./storage";
 import { loadTimelines } from "./timeline";
-import type { Bet, Member, WeekResult } from "./types";
+import type { Bet, WeekResult } from "./types";
 
 export async function runAllJobs(): Promise<void> {
   for (const bet of await listAllBets()) await runJobsForBet(bet.id);
+}
+
+// Page loads also run the jobs (so results appear even if the cron is late), but at most
+// once a minute per bet on each server instance, so normal browsing doesn't pay for them.
+const lastCatchUp = new Map<string, number>();
+export async function catchUpJobsForBet(betId: string): Promise<void> {
+  const t = Date.now();
+  if (t - (lastCatchUp.get(betId) ?? 0) < 60_000) return;
+  lastCatchUp.set(betId, t);
+  await runJobsForBet(betId);
 }
 
 export async function runJobsForBet(betId: string): Promise<void> {
   const bet = await getBet(betId);
   if (!bet) return;
   const today = todayIn(bet.timezone, now());
-  for (const ws of closedWeeks(bet, today)) await finalizeWeek(bet, ws, today);
+  const closed = closedWeeks(bet, today);
+  if (closed.length) {
+    const done = new Set((await all<{ week_start: Day }>("SELECT week_start FROM week_finalizations WHERE bet_id = ?", bet.id)).map((w) => w.week_start));
+    for (const ws of closed) if (!done.has(ws)) await finalizeWeek(bet, ws, today);
+  }
   await settleDueMonths(bet, today);
   await sendReminders(bet);
   await purgeExpiredProofs(bet, today);
@@ -110,15 +124,17 @@ async function finalizeWeek(bet: Bet, weekStart: Day, today: Day): Promise<void>
 // ---------- monthly ----------
 
 async function settleDueMonths(bet: Bet, today: Day): Promise<void> {
+  const [settledRows, finalizedRows] = await Promise.all([
+    all<{ month: Month }>("SELECT month FROM month_settlements WHERE bet_id = ?", bet.id),
+    all<{ week_start: Day }>("SELECT week_start FROM week_finalizations WHERE bet_id = ?", bet.id),
+  ]);
+  const settled = new Set(settledRows.map((r) => r.month));
+  const finalized = new Set(finalizedRows.map((r) => r.week_start));
   for (let m: Month = monthOf(bet.start_date); m <= monthOf(today); m = addMonths(m, 1)) {
-    if (await get("SELECT 1 FROM month_settlements WHERE bet_id = ? AND month = ?", bet.id, m)) continue;
+    if (settled.has(m)) continue;
     const weeks = weeksOfMonth(bet, m);
     if (weeks.length === 0) continue;
-    const done = (await get<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM week_finalizations WHERE bet_id = ? AND week_start IN (${weeks.map(() => "?").join(",")})`,
-      bet.id, ...weeks,
-    ))!.n;
-    if (done < weeks.length) break; // weeks finalize in order, so later months can't be ready either
+    if (!weeks.every((w) => finalized.has(w))) break; // weeks finalize in order, so later months can't be ready either
     // A month settles once the last week that started in it is scored, which can be a few days into the next month.
     await settleMonthFor(bet, m, weeks);
   }
@@ -196,10 +212,17 @@ async function sendReminders(bet: Bet): Promise<void> {
   const today = todayIn(bet.timezone, at);
   if (hourIn(bet.timezone, at) < bet.reminder_hour) return;
   if (today < bet.start_date || (bet.end_date && today > bet.end_date)) return;
-  if (await getPausedDay(bet.id, today)) return;
-
-  const pending: Member[] = [];
-  for (const m of await listMembers(bet.id)) if (m.joined_on <= today && !(await getCheckInFor(bet.id, m.user_id, today))) pending.push(m);
+  const key = `reminder:${bet.id}:${today}`;
+  const [paused, members, checkedIn, reminded] = await Promise.all([
+    getPausedDay(bet.id, today),
+    listMembers(bet.id),
+    all<{ user_id: string }>("SELECT user_id FROM check_ins WHERE bet_id = ? AND day = ?", bet.id, today),
+    all<{ user_id: string }>("SELECT user_id FROM notifications WHERE bet_id = ? AND dedupe_key = ?", bet.id, key),
+  ]);
+  if (paused) return;
+  // Skip people who checked in, and people already reminded today (their email went out with it).
+  const skip = new Set([...checkedIn, ...reminded].map((r) => r.user_id));
+  const pending = members.filter((m) => m.joined_on <= today && !skip.has(m.user_id));
   for (const m of pending) {
     await notify({
       userIds: [m.user_id],
@@ -208,7 +231,7 @@ async function sendReminders(bet: Bet): Promise<void> {
       title: `Reminder: ${bet.name}`,
       body: "You haven't checked in today. Post your proof before midnight.",
       link: `/bets/${bet.id}`,
-      dedupeKey: `reminder:${bet.id}:${today}`,
+      dedupeKey: key,
     });
     await emailReminder(m.user_id, today);
   }

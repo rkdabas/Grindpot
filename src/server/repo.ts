@@ -113,6 +113,22 @@ export async function updateBet(id: string, input: Omit<BetInput, "start_date" |
   );
 }
 
+/**
+ * Permanently deletes a bet and everything in it, child tables first (nothing relies on cascades).
+ * Returns the stored proof photos so the caller can delete them from storage.
+ */
+export async function deleteBet(betId: string): Promise<string[]> {
+  const photos = (await all<{ proof_path: string }>("SELECT proof_path FROM check_ins WHERE bet_id = ? AND proof_path IS NOT NULL", betId)).map((p) => p.proof_path);
+  await tx(async () => {
+    await run("DELETE FROM check_in_votes WHERE check_in_id IN (SELECT id FROM check_ins WHERE bet_id = ?)", betId);
+    for (const t of ["check_ins", "pauses", "bet_rules", "week_results", "week_finalizations", "month_results", "month_settlements", "transfers", "memberships", "notifications"]) {
+      await run(`DELETE FROM ${t} WHERE bet_id = ?`, betId);
+    }
+    await run("DELETE FROM bets WHERE id = ?", betId);
+  });
+  return photos;
+}
+
 export async function addMember(betId: string, userId: string, role: "admin" | "member", joinedOn: Day) {
   await run("INSERT OR IGNORE INTO memberships (bet_id, user_id, role, joined_on) VALUES (?, ?, ?, ?)", betId, userId, role, joinedOn);
 }

@@ -1,33 +1,34 @@
 import Link from "next/link";
 import { findBetByCode } from "@/actions/bets";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { Badge, btn, Card, DayDot, EmptyState } from "@/components/ui";
+import { Badge, btn, Card, DayDot, EmptyState, Notice } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
 import { formatMonth, weekdayLetter } from "@/domain/dates";
 import { weekNumber } from "@/domain/periods";
 import { formatMoney } from "@/lib/format";
 import { getCurrentUser } from "@/server/auth";
-import { runJobsForBet } from "@/server/jobs";
+import { catchUpJobsForBet } from "@/server/jobs";
 import { openMonth, poolLedger } from "@/server/pool";
 import { currentWeek, listMembers, listMyBets } from "@/server/repo";
 import { weekBoard } from "@/server/timeline";
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<{ deleted?: string }> }) {
   const user = await getCurrentUser();
   if (!user) return <Landing />;
+  const deleted = (await searchParams).deleted?.slice(0, 80);
 
   // Only the bets this user is a member of (created or joined).
   const bets = await listMyBets(user.id);
-  for (const b of bets) await runJobsForBet(b.id);
+  await Promise.all(bets.map((b) => catchUpJobsForBet(b.id)));
 
   const cards = await Promise.all(
     bets.map(async (bet) => {
       const { today, from } = currentWeek(bet);
-      const members = await listMembers(bet.id);
-      const board = await weekBoard(bet, members, from, today);
-      const me = board.find((r) => r.member.user_id === user.id)!;
       const month = openMonth(bet, today);
-      const pool = (await poolLedger(bet, month)).filter((w) => w.scored).at(-1)?.total ?? 0;
+      const members = await listMembers(bet.id);
+      const [board, ledger] = await Promise.all([weekBoard(bet, members, from, today), poolLedger(bet, month)]);
+      const me = board.find((r) => r.member.user_id === user.id)!;
+      const pool = ledger.filter((w) => w.scored).at(-1)?.total ?? 0;
       const todayStatus = me.days.find((d) => d.day === today)?.status;
       return { bet, today, members, me, month, pool, todayStatus, week: weekNumber(bet, from) };
     }),
@@ -35,6 +36,7 @@ export default async function Home() {
 
   return (
     <div className="space-y-8">
+      {deleted && <Notice tone="neutral">🗑️ &ldquo;{deleted}&rdquo; was deleted.</Notice>}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-extrabold tracking-tight">Hey {user.name.split(" ")[0]} 👋</h1>

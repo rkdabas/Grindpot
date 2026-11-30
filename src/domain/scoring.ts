@@ -1,10 +1,11 @@
 // Scoring rules. Pure functions: no database, no clock.
 //
 //  - Every active day you either post a check-in (done) or you don't (missed).
-//  - Paused days are skipped for everyone: they count neither for nor against anyone. Only the bet's creator pauses days.
-//  - A check-in shows "awaiting approval" until every other member approves it ("completed").
-//    It still counts unless the group rejects it, so a friend who never reviews can't make you pay.
-//  - A check-in the group rejects counts as a miss.
+//  - Paused days are skipped for everyone: they count neither for nor against anyone. Only the bet's owner pauses days.
+//  - A check-in shows "awaiting approval" until its reviewers approve it ("completed"): the inspector, if the bet
+//    has one, otherwise every other member (see roles.ts). It still counts unless it's rejected, so a reviewer
+//    who never reviews can't make you pay.
+//  - A rejected check-in counts as a miss.
 //  - Weekly score = done days / eligible days. You pass the week if score >= the bet's threshold.
 
 import { addDays, type Day } from "./dates";

@@ -1,12 +1,12 @@
 "use server";
 
-// Pausing is bet-wide: the bet's creator pauses a day (or a run of days) for everyone,
+// Pausing is bet-wide: the bet's owner (the inspector, or the creator if there's none) pauses a day (or a run of days) for everyone,
 // and those days count neither for nor against anyone. Members can't pause.
 
 import { revalidatePath } from "next/cache";
 import { daysBetween, diffDays, formatDay, formatRange, isValidDay } from "@/domain/dates";
 import { str, type FormState } from "@/lib/forms";
-import { isCreator, requireMember } from "@/server/access";
+import { isOwner, requireMember } from "@/server/access";
 import { tx } from "@/server/db";
 import { notify } from "@/server/notify";
 import { betToday, deletePause, getPause, getPausedDay, insertPause, listMembers } from "@/server/repo";
@@ -15,7 +15,7 @@ const MAX_PAUSE_RUN = 31;
 
 export async function pauseDays(betId: string, _: FormState, fd: FormData): Promise<FormState> {
   const { user, bet } = await requireMember(betId);
-  if (!isCreator(bet, user.id)) return { error: "Only the person who created this bet can pause it." };
+  if (!isOwner(bet, user.id)) return { error: bet.inspector_id ? "Only the inspector can pause this bet." : "Only the person who created this bet can pause it." };
   const today = betToday(bet);
   const from = str(fd, "from");
   const to = str(fd, "to") || from;
@@ -49,7 +49,7 @@ export async function pauseDays(betId: string, _: FormState, fd: FormData): Prom
 
 export async function unpauseDay(betId: string, pauseId: string): Promise<void> {
   const { user, bet } = await requireMember(betId);
-  if (!isCreator(bet, user.id)) return;
+  if (!isOwner(bet, user.id)) return;
   const p = await getPause(pauseId);
   if (!p || p.bet_id !== bet.id || p.day < betToday(bet)) return;
   await deletePause(p.id);

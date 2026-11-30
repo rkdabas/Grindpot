@@ -20,6 +20,7 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
   const members = await listMembers(bet.id);
   const ended = !!bet.end_date && betToday(bet) > bet.end_date;
   const next = `/join/${bet.invite_code}`;
+  const inspector = members.find((m) => m.user_id === bet.inspector_id);
 
   return (
     <div className="mx-auto max-w-md py-4">
@@ -33,6 +34,11 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
           <Badge tone="pause">Weeks run {weekdayShort(bet.start_date)} → {weekdayShort(addDays(bet.start_date, 6))}</Badge>
           <Badge>Started {formatDay(bet.start_date)}</Badge>
         </div>
+        <p className="mt-3 text-sm text-muted">
+          {inspector
+            ? `🕵️ ${inspector.name} is the inspector: they approve or reject every check-in and run the bet.`
+            : "Members review each other's check-ins. The creator can appoint an inspector to do it instead."}
+        </p>
         <div className="mt-5 flex items-center gap-2">
           <div className="flex -space-x-2">
             {members.slice(0, 6).map((m) => (
@@ -52,7 +58,9 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
           ) : user ? (
             <form action={joinBet.bind(null, bet.invite_code)}>
               <SubmitButton size="lg" className="w-full" pendingText="Joining…">Join as {user.name}</SubmitButton>
-              <p className="hint text-center">Your score starts counting from today.</p>
+              <p className="hint text-center">
+                Your score starts counting from today.{!bet.inspector_id && " Joining to be the inspector? Join, then the creator can ask you."}
+              </p>
             </form>
           ) : (
             <div className="grid gap-2">

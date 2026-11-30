@@ -22,6 +22,9 @@ const ICON: Record<string, string> = {
   reminder: "⏰",
   week_results: "🏆",
   settle_requested: "🤝",
+  inspector_asked: "🕵️",
+  inspector_answer: "🕵️",
+  inspector_appointed: "🕵️",
   pool_settled: "💸",
   month_settled: "💸", // older notifications, from before the pool was settled by approval
   transfer_paid: "✅",

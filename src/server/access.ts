@@ -4,10 +4,9 @@ import { cache } from "react";
 import { requireUser } from "./auth";
 import { catchUpJobsForBet } from "./jobs";
 import { getBet, getMembership } from "./repo";
-import type { Bet } from "./types";
 
-/** Only the person who created a bet can change its settings and rules, or pause it. */
-export const isCreator = (bet: Bet, userId: string) => bet.created_by === userId;
+/** The bet's owner changes its settings and rules, pauses it and can delete it: the inspector once there is one, else the creator. */
+export { isInspector, isOwner, ownerOf } from "@/domain/roles";
 
 /** The signed-in user must be a member of the bet, otherwise 404 (don't reveal that it exists). Memoized per request. */
 export const requireMember = cache(async (betId: string) => {

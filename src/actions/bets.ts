@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isValidDay, isValidTimeZone, todayIn } from "@/domain/dates";
 import { inRange, int, str, type FormState } from "@/lib/forms";
-import { isCreator, requireMember } from "@/server/access";
+import { isOwner, requireMember } from "@/server/access";
 import { requireUser } from "@/server/auth";
 import { now } from "@/server/clock";
 import { notify } from "@/server/notify";
@@ -60,7 +60,7 @@ export async function createBetAction(_: FormState, fd: FormData): Promise<FormS
 
 export async function updateBetAction(betId: string, _: FormState, fd: FormData): Promise<FormState> {
   const { user, bet } = await requireMember(betId);
-  if (!isCreator(bet, user.id)) return { error: "Only the person who created this bet can change its settings." };
+  if (!isOwner(bet, user.id)) return { error: bet.inspector_id ? "Only the inspector can change this bet's settings." : "Only the person who created this bet can change its settings." };
   const parsed = parseBetForm(fd, betToday(bet), false, bet.timezone);
   if ("error" in parsed) return parsed;
   await updateBet(bet.id, parsed.value);
@@ -103,10 +103,10 @@ export async function joinBet(code: string): Promise<void> {
   redirect(`/bets/${bet.id}`);
 }
 
-/** Creator only: permanently delete the bet for everyone (the UI asks to confirm first). */
+/** Owner only (the inspector, or the creator if there's none): permanently delete the bet for everyone (the UI asks to confirm first). */
 export async function deleteBetAction(betId: string): Promise<void> {
   const { user, bet } = await requireMember(betId);
-  if (!isCreator(bet, user.id)) return;
+  if (!isOwner(bet, user.id)) return;
   const others = (await listMembers(bet.id)).map((m) => m.user_id).filter((id) => id !== user.id);
   const photos = await deleteBet(bet.id);
   await Promise.allSettled(photos.map((p) => deleteImage(p)));

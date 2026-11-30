@@ -4,11 +4,13 @@ import { CheckInForm } from "@/components/CheckInForm";
 import { SubmitButton } from "@/components/forms";
 import { WeekBoard } from "@/components/WeekBoard";
 import { Badge, btn, Card, CardHeader, EmptyState, Legend, Notice, Stat, TextLink } from "@/components/ui";
+import { RoleBadge } from "@/components/RoleBadge";
 import { UserAvatar } from "@/components/UserAvatar";
 import { addDays, formatDay, formatRange, formatShort, weekdayShort } from "@/domain/dates";
 import { weekEnd, weekNumber, weekStartOf } from "@/domain/periods";
 import { formatMoney, timeAgo } from "@/lib/format";
-import { isCreator, loadBetPage } from "@/server/access";
+import { isOwner, loadBetPage } from "@/server/access";
+import { isPlaying, playedSince, playsOn } from "@/domain/roles";
 import { now } from "@/server/clock";
 import { listSettleApprovals, poolWeeks } from "@/server/pool";
 import { currentWeek, getCheckInFor, getPausedDay, listCheckIns, listFinalizedWeeks, listMembers, listRules } from "@/server/repo";
@@ -23,13 +25,15 @@ export default async function BetTodayPage({
   params: Promise<{ betId: string }>;
   searchParams: Promise<{ feed?: string }>;
 }) {
-  const { user, bet } = await loadBetPage((await params).betId);
+  const { user, bet, member } = await loadBetPage((await params).betId);
   const showAll = (await searchParams).feed === "all";
   const { today, from: weekStart } = currentWeek(bet);
   const lastDay = weekEnd(weekStart, bet);
   const members = await listMembers(bet.id);
+  // An inspector who isn't taking part isn't on the board.
+  const players = members.filter((m) => playedSince(m, weekStart));
   const [board, recent, finalizedWeeks, poolByWeek, rules, approvals] = await Promise.all([
-    weekBoard(bet, members, weekStart, today),
+    weekBoard(bet, players, weekStart, today),
     listCheckIns(bet, addDays(today, -13), today, user.id),
     listFinalizedWeeks(bet.id),
     poolWeeks(bet),
@@ -39,7 +43,7 @@ export default async function BetTodayPage({
   const feed = showAll ? recent : recent.filter((c) => c.day >= addDays(today, -2));
   const finalized = new Set(finalizedWeeks.map((w) => w.week_start));
   const pool = poolByWeek.at(-1)?.total ?? 0;
-  const creator = isCreator(bet, user.id);
+  const owner = isOwner(bet, user.id);
   const postedToday = board.filter((r) => ["done", "pending", "rejected"].includes(r.days.find((d) => d.day === today)?.status ?? "")).length;
   const names = new Map(members.map((m) => [m.user_id, m.user_id === user.id ? "you" : m.name.split(" ")[0]]));
   const toReview = recent.filter((c) => c.review === "awaiting" && c.reviewers.includes(user.id) && c.my_vote === null).length;
@@ -47,12 +51,18 @@ export default async function BetTodayPage({
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0 space-y-5">
-        <TodayCard bet={bet} user={user} today={today} names={names} />
+        {bet.inspector_nominee === user.id && (
+          <Notice tone="warn">
+            🕵️ <b>You&apos;ve been asked to be the inspector.</b> You&apos;d approve or reject every check-in and run the bet.{" "}
+            <TextLink href={`/bets/${bet.id}/settings#inspector`}>Accept or decline</TextLink>
+          </Notice>
+        )}
+        <TodayCard bet={bet} user={user} member={member} today={today} names={names} toReview={toReview} />
 
         <Card>
           <CardHeader
             title={`Week ${weekNumber(bet, weekStart)} · ${formatRange(weekStart, lastDay)}`}
-            subtitle={`${postedToday} of ${members.length} checked in today. Scored when ${weekdayShort(lastDay)}, ${formatShort(lastDay)} ends.`}
+            subtitle={`${postedToday} of ${players.length} checked in today. Scored when ${weekdayShort(lastDay)}, ${formatShort(lastDay)} ends.`}
             action={<Link href={`/bets/${bet.id}/weeks`} className={btn("ghost", "sm")}>History →</Link>}
           />
           <WeekBoard rows={board} meId={user.id} />
@@ -64,7 +74,7 @@ export default async function BetTodayPage({
         <Card id="feed">
           <CardHeader
             title="Proof feed"
-            subtitle={`${showAll ? "Last 14 days" : "Last 3 days"}. A check-in turns green once everyone else approves it. Photos are deleted after ${PROOF_RETENTION_DAYS} days.`}
+            subtitle={`${showAll ? "Last 14 days" : "Last 3 days"}. A check-in turns green once ${bet.inspector_id ? "the inspector approves it" : "everyone else approves it"}. Photos are deleted after ${PROOF_RETENTION_DAYS} days.`}
             action={toReview > 0 ? <Badge tone="warn">{toReview} to review</Badge> : undefined}
           />
           {feed.length === 0 ? (
@@ -118,7 +128,7 @@ export default async function BetTodayPage({
           )}
         </Card>
 
-        <RulesCard bet={bet} rules={rules} creator={creator} />
+        <RulesCard bet={bet} rules={rules} owner={owner} members={members} />
 
         <MembersCard members={members} bet={bet} />
       </aside>
@@ -126,7 +136,9 @@ export default async function BetTodayPage({
   );
 }
 
-async function TodayCard({ bet, user, today, names }: { bet: Bet; user: User; today: string; names: Map<string, string> }) {
+async function TodayCard({
+  bet, user, member, today, names, toReview,
+}: { bet: Bet; user: User; member: Member; today: string; names: Map<string, string>; toReview: number }) {
   const header = (
     <CardHeader
       title={`Today · ${formatDay(today)}`}
@@ -140,6 +152,20 @@ async function TodayCard({ bet, user, today, names }: { bet: Bet; user: User; to
   if (bet.end_date && today > bet.end_date) {
     return <Card>{header}<Notice tone="neutral">This bet ended on {formatDay(bet.end_date)}. Check the final standings in the Pool tab.</Notice></Card>;
   }
+  if (!playsOn(member, today)) {
+    return (
+      <Card>
+        {header}
+        <Notice tone="accent">
+          🕵️ <b>You&apos;re the inspector.</b> You aren&apos;t taking part, so there&apos;s nothing for you to post. You approve or reject everyone&apos;s proof.
+        </Notice>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          {toReview > 0 ? <Badge tone="warn">{toReview} waiting for your review</Badge> : <span className="text-sm text-muted">Nothing waiting for your review.</span>}
+          <a href="#feed" className={btn("secondary", "sm")}>Go to the proof feed</a>
+        </div>
+      </Card>
+    );
+  }
   const paused = await getPausedDay(bet.id, today);
   if (paused) {
     return <Card>{header}<Notice tone="pause">⏸️ The bet is paused today for everyone{paused.reason ? `: ${paused.reason}` : ""}. Nothing to post, and today doesn&apos;t count.</Notice></Card>;
@@ -149,6 +175,7 @@ async function TodayCard({ bet, user, today, names }: { bet: Bet; user: User; to
   if (mine) {
     const view = (await listCheckIns(bet, today, today, user.id)).find((c) => c.id === mine.id)!;
     const waiting = view.reviewers.filter((id) => !view.approver_ids.includes(id)).map((id) => names.get(id) ?? "someone").sort();
+    const byInspector = view.reviewers.length === 1 && view.reviewers[0] === bet.inspector_id;
     return (
       <Card>
         {header}
@@ -159,13 +186,17 @@ async function TodayCard({ bet, user, today, names }: { bet: Bet; user: User; to
           )}
           <div className="min-w-0 flex-1">
             {view.review === "rejected" ? (
-              <p className="font-extrabold text-bad">Your proof was rejected. Undo it and post a better one.</p>
+              <p className="font-extrabold text-bad">{byInspector ? "The inspector rejected your proof." : "Your proof was rejected."} Undo it and post a better one.</p>
             ) : view.review === "completed" ? (
-              <p className="font-extrabold text-ok">Completed ✓ Everyone approved it.</p>
+              <p className="font-extrabold text-ok">Completed ✓ {byInspector ? "The inspector approved it." : "Everyone approved it."}</p>
             ) : (
               <>
                 <p className="font-extrabold text-warn">Posted · awaiting approval</p>
-                <p className="text-sm text-muted">Waiting for {waiting.join(", ")}. It counts unless the group rejects it.</p>
+                <p className="text-sm text-muted">
+                  {byInspector
+                    ? `Waiting for the inspector, ${waiting[0]}. It counts unless they reject it.`
+                    : `Waiting for ${waiting.join(", ")}. It counts unless the group rejects it.`}
+                </p>
               </>
             )}
             {mine.note && <p className="truncate text-sm text-muted">&ldquo;{mine.note}&rdquo;</p>}
@@ -207,6 +238,7 @@ function FeedItem({ c, bet, me, today, locked, names }: { c: CheckInView; bet: B
   const own = c.user_id === me;
   const canVote = !own && !locked && c.reviewers.includes(me);
   const waiting = c.reviewers.filter((id) => !c.approver_ids.includes(id));
+  const byInspector = c.reviewers.length === 1 && c.reviewers[0] === bet.inspector_id;
   const badge = REVIEW_BADGE[c.review];
   return (
     <article className="clay-sm flex flex-col rounded-[24px] p-3.5">
@@ -222,7 +254,7 @@ function FeedItem({ c, bet, me, today, locked, names }: { c: CheckInView; bet: B
       <div className="mt-2.5">
         <Badge tone={badge.tone}>
           {badge.label}
-          {c.review === "awaiting" && c.reviewers.length > 0 && <span className="tabular-nums"> · {c.approves} of {c.reviewers.length} approved</span>}
+          {c.review === "awaiting" && c.reviewers.length > 0 && !byInspector && <span className="tabular-nums"> · {c.approves} of {c.reviewers.length} approved</span>}
         </Badge>
       </div>
       {c.proof_path ? (
@@ -236,7 +268,10 @@ function FeedItem({ c, bet, me, today, locked, names }: { c: CheckInView; bet: B
         </div>
       ) : null}
       {c.note && <p className="mt-2.5 text-[15px]">{c.note}</p>}
-      {c.review === "awaiting" && waiting.length > 0 && (
+      {c.review === "awaiting" && waiting.length > 0 && byInspector && (
+        <p className="mt-2 text-xs text-muted">{waiting[0] === me ? "Waiting for your review." : `Waiting for the inspector, ${names.get(waiting[0]) ?? "someone"}.`}</p>
+      )}
+      {c.review === "awaiting" && waiting.length > 0 && !byInspector && (
         <p className="mt-2 text-xs text-muted">
           {c.approver_ids.length > 0 && <>Approved by {c.approver_ids.map((id) => names.get(id)).join(", ")}. </>}
           Waiting for {waiting.map((id) => names.get(id) ?? "someone").sort().join(", ")}.
@@ -252,13 +287,13 @@ function FeedItem({ c, bet, me, today, locked, names }: { c: CheckInView; bet: B
             </form>
             <form action={voteOnCheckIn.bind(null, bet.id, c.id, "reject")}>
               <SubmitButton size="sm" variant={c.my_vote === "reject" ? "danger" : "secondary"} pendingText="…">
-                👎 Dispute{c.rejects ? ` · ${c.rejects}` : ""}
+                {byInspector ? (c.my_vote === "reject" ? "👎 Rejected" : "👎 Reject") : <>👎 Dispute{c.rejects ? ` · ${c.rejects}` : ""}</>}
               </SubmitButton>
             </form>
           </>
         ) : (
           <span className="text-xs text-muted">
-            👍 {c.approves} · 👎 {c.rejects}
+            {byInspector ? (c.review === "completed" ? "✓ Approved by the inspector" : c.review === "rejected" ? "✗ Rejected by the inspector" : "🕵️ The inspector reviews this") : <>👍 {c.approves} · 👎 {c.rejects}</>}
             {locked && " · week scored, voting closed"}
           </span>
         )}
@@ -277,9 +312,13 @@ function MembersCard({ members, bet }: { members: Member[]; bet: Bet }) {
             <UserAvatar name={m.name} id={m.user_id} size={28} />
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-medium">{m.name}</div>
-              {m.goal && <div className="truncate text-xs text-muted">{m.goal}</div>}
+              {m.user_id === bet.inspector_id && !isPlaying(m) ? (
+                <div className="truncate text-xs text-muted">Not taking part</div>
+              ) : (
+                m.goal && <div className="truncate text-xs text-muted">{m.goal}</div>
+              )}
             </div>
-            {m.user_id === bet.created_by && <Badge tone="accent">Creator</Badge>}
+            <RoleBadge bet={bet} userId={m.user_id} />
           </li>
         ))}
       </ul>
@@ -292,12 +331,13 @@ function MembersCard({ members, bet }: { members: Member[]; bet: Bet }) {
   );
 }
 
-function RulesCard({ bet, rules, creator }: { bet: Bet; rules: Rule[]; creator: boolean }) {
+function RulesCard({ bet, rules, owner, members }: { bet: Bet; rules: Rule[]; owner: boolean; members: Member[] }) {
+  const inspector = members.find((m) => m.user_id === bet.inspector_id);
   return (
     <Card id="rules">
       <CardHeader
         title="Rules"
-        action={creator ? <Link href={`/bets/${bet.id}/settings#rules`} className={btn("ghost", "sm")}>Edit</Link> : undefined}
+        action={owner ? <Link href={`/bets/${bet.id}/settings#rules`} className={btn("ghost", "sm")}>Edit</Link> : undefined}
       />
       {rules.length > 0 ? (
         <ol className="list-decimal space-y-1.5 pl-5 text-sm">
@@ -306,15 +346,22 @@ function RulesCard({ bet, rules, creator }: { bet: Bet; rules: Rule[]; creator: 
           ))}
         </ol>
       ) : (
-        <p className="text-sm text-muted">{creator ? "No house rules yet. Add them in Settings." : "No house rules yet."}</p>
+        <p className="text-sm text-muted">{owner ? "No house rules yet. Add them in Settings." : "No house rules yet."}</p>
       )}
       <p className="mt-4 mb-1.5 border-t pt-3 text-xs font-medium tracking-wide text-muted uppercase">Scoring</p>
       <ul className="space-y-1.5 text-sm text-muted">
         <li>✅ Post proof each day before midnight ({bet.timezone}).</li>
         <li>📊 Pass each 7-day week with ≥ {bet.threshold_pct}% of the active days.</li>
         <li>💸 Fail a week: {formatMoney(bet.penalty_amount, bet.currency)} into the pool.</li>
-        <li>⏸️ Only the creator can pause the bet. Paused days don&apos;t count for anyone.</li>
-        <li>👎 Proof is rejected if half the others dispute it.</li>
+        <li>⏸️ Only {inspector ? "the inspector" : "the creator"} can pause the bet. Paused days don&apos;t count for anyone.</li>
+        {inspector ? (
+          <li>
+            🕵️ {inspector.name}, the inspector, approves or rejects every check-in
+            {isPlaying(inspector) ? ". They take part too, so their own proof is reviewed by the rest of you." : " and isn't taking part."}
+          </li>
+        ) : (
+          <li>👎 Proof is rejected if half the others dispute it.</li>
+        )}
         <li>🤝 The pool settles when every member approves it on the Pool tab.</li>
       </ul>
     </Card>

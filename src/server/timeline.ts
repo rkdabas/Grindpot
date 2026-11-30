@@ -1,6 +1,6 @@
 // Builds each member's day-by-day timeline from the database and scores it with the pure domain rules.
 
-import { addDays, daysBetween, maxDay, type Day } from "@/domain/dates";
+import { addDays, daysBetween, maxDay, minDay, type Day } from "@/domain/dates";
 import { currentStreak, daysNeeded, rankRows, scorePeriod, type MemberTimeline, type PeriodScore } from "@/domain/scoring";
 import { listCheckIns, listPauses } from "./repo";
 import type { Bet, Member } from "./types";
@@ -12,7 +12,8 @@ export async function loadTimelines(bet: Bet, members: Member[], from: Day, to: 
   for (const m of members) {
     map.set(m.user_id, {
       activeFrom: maxDay(bet.start_date, m.joined_on),
-      activeTo: bet.end_date,
+      // An inspector who sits out stops counting from the day they became inspector.
+      activeTo: m.active_until === null ? bet.end_date : bet.end_date === null ? m.active_until : minDay(bet.end_date, m.active_until),
       checkIns: new Map(),
       pausedDays,
     });

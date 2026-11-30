@@ -17,7 +17,10 @@ export type NotificationType =
   | "reminder"
   | "week_results"
   | "settle_requested"
-  | "pool_settled";
+  | "pool_settled"
+  | "inspector_asked"
+  | "inspector_answer"
+  | "inspector_appointed";
 
 export interface NotifyInput {
   userIds: string[];

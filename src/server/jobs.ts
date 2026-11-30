@@ -5,6 +5,7 @@
 
 import { addDays, daysBetween, formatRange, hourIn, todayIn, type Day } from "@/domain/dates";
 import { closedWeeks, weekEnd, weekNumber } from "@/domain/periods";
+import { playedSince, playsOn } from "@/domain/roles";
 import { passes, rankRows, scorePeriod } from "@/domain/scoring";
 import { formatMoney } from "@/lib/format";
 import { now, nowIso } from "./clock";
@@ -65,7 +66,9 @@ async function finalizeWeek(bet: Bet, weekStart: Day, today: Day): Promise<void>
   if (await get("SELECT 1 FROM week_finalizations WHERE bet_id = ? AND week_start = ?", bet.id, weekStart)) return;
 
   const end = weekEnd(weekStart, bet);
-  const members = (await listMembers(bet.id)).filter((m) => m.joined_on <= end);
+  const everyone = await listMembers(bet.id);
+  // An inspector who isn't taking part isn't scored (nor are members who joined after the week).
+  const members = everyone.filter((m) => m.joined_on <= end && playedSince(m, weekStart));
   const timelines = await loadTimelines(bet, members, weekStart, end);
   const days = daysBetween(weekStart, end);
 
@@ -121,6 +124,20 @@ async function finalizeWeek(bet: Bet, weekStart: Day, today: Day): Promise<void>
       dedupeKey: `week:${bet.id}:${weekStart}`,
     });
   }
+  // The inspector, if they sat this week out, gets a summary instead.
+  const inspector = everyone.find((m) => m.user_id === bet.inspector_id && !ranked.some((r) => r.userId === m.user_id));
+  if (inspector) {
+    const failed = ranked.filter((r) => r.penalty > 0).map((r) => `${r.name.split(" ")[0]} (${r.pct}%)`);
+    await notify({
+      userIds: [inspector.user_id],
+      betId: bet.id,
+      type: "week_results",
+      title: `${bet.name}: week ${weekNumber(bet, weekStart)} (${range}) scored`,
+      body: (top ? `Top: ${top.name} (${top.pct}%). ` : "") + (failed.length ? `Below ${bet.threshold_pct}%: ${failed.join(", ")}.` : "Everyone passed.") + poolNote,
+      link: `/bets/${bet.id}/weeks`,
+      dedupeKey: `week:${bet.id}:${weekStart}`,
+    });
+  }
 }
 
 // ---------- daily reminder ----------
@@ -140,7 +157,7 @@ async function sendReminders(bet: Bet): Promise<void> {
   if (paused) return;
   // Skip people who checked in, and people already reminded today (their email went out with it).
   const skip = new Set([...checkedIn, ...reminded].map((r) => r.user_id));
-  const pending = members.filter((m) => m.joined_on <= today && !skip.has(m.user_id));
+  const pending = members.filter((m) => playsOn(m, today) && !skip.has(m.user_id));
   for (const m of pending) {
     await notify({
       userIds: [m.user_id],
@@ -165,8 +182,8 @@ async function emailReminder(userId: string, today: Day): Promise<void> {
   const due: Bet[] = [];
   for (const b of await listMyBets(userId)) {
     const d = todayIn(b.timezone, now());
-    const joined = (await getMembership(b.id, userId))?.joined_on ?? d;
-    if (d < b.start_date || (b.end_date && d > b.end_date) || joined > d) continue;
+    const membership = await getMembership(b.id, userId);
+    if (d < b.start_date || (b.end_date && d > b.end_date) || !membership || !playsOn(membership, d)) continue;
     if (!(await getPausedDay(b.id, d)) && !(await getCheckInFor(b.id, userId, d))) due.push(b);
   }
   if (due.length === 0) return;

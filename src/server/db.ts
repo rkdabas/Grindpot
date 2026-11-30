@@ -48,7 +48,10 @@ CREATE TABLE IF NOT EXISTS bets (
   allow_screenshots    INTEGER NOT NULL DEFAULT 0,
   reminder_hour        INTEGER NOT NULL DEFAULT 20,
   invite_code          TEXT NOT NULL UNIQUE,
-  created_at           TEXT NOT NULL
+  created_at           TEXT NOT NULL,
+  inspector_id         TEXT REFERENCES users(id), -- the one inspector: reviews every check-in and owns the bet
+  inspector_since      TEXT,                      -- the day they became inspector (check-ins from then on are theirs to review)
+  inspector_nominee    TEXT REFERENCES users(id)  -- asked to be inspector, hasn't answered yet
 );
 
 -- House rules the bet's creator writes, e.g. "The photo must show the gym clock".
@@ -66,6 +69,7 @@ CREATE TABLE IF NOT EXISTS memberships (
   role      TEXT NOT NULL DEFAULT 'member',
   goal      TEXT,
   joined_on TEXT NOT NULL,
+  active_until TEXT, -- last day their days count; set when an inspector chooses not to take part (NULL = playing)
   PRIMARY KEY (bet_id, user_id)
 );
 
@@ -237,6 +241,13 @@ const MIGRATIONS: ((c: Conn) => Promise<void>)[] = [
     await addColumn(c, "week_results", "settlement_id", "TEXT");
     await c.execute("CREATE INDEX IF NOT EXISTS week_results_open ON week_results (bet_id, settlement_id)");
     for (const t of ["transfers", "month_results", "month_settlements"]) await c.execute(`DROP TABLE IF EXISTS ${t}`);
+  },
+  // 5: an optional inspector per bet, who reviews check-ins and owns the bet, and may sit out of the scoring.
+  async (c) => {
+    await addColumn(c, "bets", "inspector_id", "TEXT REFERENCES users(id)");
+    await addColumn(c, "bets", "inspector_since", "TEXT");
+    await addColumn(c, "bets", "inspector_nominee", "TEXT REFERENCES users(id)");
+    await addColumn(c, "memberships", "active_until", "TEXT");
   },
 ];
 

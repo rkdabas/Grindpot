@@ -1,17 +1,17 @@
 "use server";
 
-// House rules: free-text rules the bet's creator adds and removes, e.g. "The photo must show the gym clock".
+// House rules: free-text rules the bet's owner (the inspector, or the creator if there's none) adds and removes, e.g. "The photo must show the gym clock".
 // They're shown to every member; the scoring rules (pass mark, penalty) live in the bet settings.
 
 import { revalidatePath } from "next/cache";
 import { str, type FormState } from "@/lib/forms";
-import { isCreator, requireMember } from "@/server/access";
+import { isOwner, requireMember } from "@/server/access";
 import { notify } from "@/server/notify";
 import { addRule, countRules, deleteRule, getRule, listMembers, MAX_RULE_LENGTH, MAX_RULES } from "@/server/repo";
 
 export async function addRuleAction(betId: string, _: FormState, fd: FormData): Promise<FormState> {
   const { user, bet } = await requireMember(betId);
-  if (!isCreator(bet, user.id)) return { error: "Only the person who created this bet can change its rules." };
+  if (!isOwner(bet, user.id)) return { error: bet.inspector_id ? "Only the inspector can change this bet's rules." : "Only the person who created this bet can change its rules." };
   const text = str(fd, "text").replace(/\s+/g, " ");
   if (!text) return { error: "Write the rule first." };
   if (text.length > MAX_RULE_LENGTH) return { error: `Keep each rule under ${MAX_RULE_LENGTH} characters.` };
@@ -32,7 +32,7 @@ export async function addRuleAction(betId: string, _: FormState, fd: FormData): 
 
 export async function removeRuleAction(betId: string, ruleId: string): Promise<void> {
   const { user, bet } = await requireMember(betId);
-  if (!isCreator(bet, user.id)) return;
+  if (!isOwner(bet, user.id)) return;
   const rule = await getRule(ruleId);
   if (!rule || rule.bet_id !== bet.id) return;
   await deleteRule(rule.id);

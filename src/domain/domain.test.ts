@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { addDays, formatRange, lastOfMonth, todayIn, weekday } from "./dates";
 import { alignToWeek, closedWeeks, weekEnd, weekNumber, weekStartOf } from "./periods";
 import { differenceHash, findDuplicate, hammingDistance, isFingerprint } from "./fingerprint";
+import { isOwner, ownerOf, playedSince, playsOn, reviewersOf, sitOutFrom } from "./roles";
 import { currentStreak, daysNeeded, isRejected, passes, placeByStreak, rankRows, reviewStatus, scorePeriod, type MemberTimeline } from "./scoring";
 
 const timeline = (over: Partial<MemberTimeline> = {}): MemberTimeline => ({
@@ -176,5 +177,68 @@ describe("duplicate photos", () => {
     expect(hammingDistance(original, recompressed)).toBeLessThanOrEqual(12);
     expect(findDuplicate(recompressed, [{ proof_hash: original }])).toBeTruthy();
     expect(findDuplicate(different, [{ proof_hash: original }, { proof_hash: null }])).toBeUndefined();
+  });
+});
+
+describe("inspector", () => {
+  const members = [
+    { user_id: "ann", joined_on: "2026-11-01" },
+    { user_id: "bob", joined_on: "2026-11-01" },
+    { user_id: "cat", joined_on: "2026-11-10" },
+    { user_id: "ivy", joined_on: "2026-11-01" },
+  ];
+  const noInspector = { created_by: "ann", inspector_id: null, inspector_since: null };
+  const withInspector = { created_by: "ann", inspector_id: "ivy", inspector_since: "2026-11-15" };
+
+  it("hands the bet's rights to the inspector, else the creator keeps them", () => {
+    expect(ownerOf(noInspector)).toBe("ann");
+    expect(ownerOf(withInspector)).toBe("ivy");
+    expect(isOwner(withInspector, "ann")).toBe(false);
+    expect(isOwner(withInspector, "ivy")).toBe(true);
+  });
+
+  it("lets members review each other when there's no inspector", () => {
+    expect(reviewersOf({ user_id: "ann", day: "2026-11-12" }, noInspector, members)).toEqual(["bob", "cat", "ivy"]);
+    expect(reviewersOf({ user_id: "ann", day: "2026-11-05" }, noInspector, members)).toEqual(["bob", "ivy"]); // cat joined later
+  });
+
+  it("makes the inspector the only reviewer from the day they accepted", () => {
+    expect(reviewersOf({ user_id: "bob", day: "2026-11-15" }, withInspector, members)).toEqual(["ivy"]);
+    expect(reviewersOf({ user_id: "ann", day: "2026-11-20" }, withInspector, members)).toEqual(["ivy"]);
+    // Before they became inspector, the group still decides.
+    expect(reviewersOf({ user_id: "bob", day: "2026-11-14" }, withInspector, members)).toEqual(["ann", "cat", "ivy"]);
+  });
+
+  it("has the others review a playing inspector's own proof", () => {
+    expect(reviewersOf({ user_id: "ivy", day: "2026-11-20" }, withInspector, members)).toEqual(["ann", "bob", "cat"]);
+  });
+
+  it("decides a check-in on the inspector's single vote", () => {
+    expect(reviewStatus(1, 0, 1, false)).toBe("completed");
+    expect(reviewStatus(0, 1, 1, false)).toBe("rejected");
+    expect(reviewStatus(0, 0, 1, false)).toBe("awaiting");
+    expect(reviewStatus(0, 0, 1, true)).toBe("auto");
+  });
+
+  it("stops counting a sit-out inspector's days, but keeps days already played", () => {
+    // Joined only to inspect (never checked in): none of their days ever count.
+    expect(sitOutFrom("2026-11-15", "2026-11-12", false)).toBe("2026-11-11");
+    // Played for a while, then became a sit-out inspector: earlier days still count.
+    expect(sitOutFrom("2026-11-15", "2026-11-01", true)).toBe("2026-11-14");
+    const sitOut = { user_id: "ivy", joined_on: "2026-11-01", active_until: "2026-11-14" };
+    expect(playsOn(sitOut, "2026-11-14")).toBe(true);
+    expect(playsOn(sitOut, "2026-11-15")).toBe(false);
+    expect(playedSince(sitOut, "2026-11-12")).toBe(true); // still on that week's board
+    expect(playedSince(sitOut, "2026-11-15")).toBe(false);
+    const neverPlayed = { user_id: "ivy", joined_on: "2026-11-12", active_until: "2026-11-11" };
+    expect(playedSince(neverPlayed, "2026-11-01")).toBe(false);
+    expect(playsOn({ ...sitOut, active_until: null }, "2026-12-01")).toBe(true);
+  });
+
+  it("scores a sit-out inspector only up to their last counting day", () => {
+    const t = timeline({ activeFrom: "2026-11-01", activeTo: "2026-11-03", checkIns: new Map([["2026-11-01", { rejected: false }]]) });
+    const s = scorePeriod(["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05"], "2026-11-06", t);
+    expect(s.eligible).toBe(3);
+    expect(s.completed).toBe(1);
   });
 });

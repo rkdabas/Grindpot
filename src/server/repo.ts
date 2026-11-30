@@ -3,6 +3,7 @@
 import { addDays, todayIn, type Day } from "@/domain/dates";
 import { weekStartOf } from "@/domain/periods";
 import { reviewStatus } from "@/domain/scoring";
+import { reviewersOf } from "@/domain/roles";
 import { now, nowIso } from "./clock";
 import { all, get, run, tx } from "./db";
 import { newId, newInviteCode } from "./ids";
@@ -47,8 +48,8 @@ export const listAllBets = () => all<Bet>("SELECT * FROM bets");
 export const betToday = (bet: Pick<Bet, "timezone">): Day => todayIn(bet.timezone, now());
 
 export const listMyBets = (userId: string) =>
-  all<Bet & { role: string; member_count: number }>(
-    `SELECT b.*, m.role, (SELECT COUNT(*) FROM memberships x WHERE x.bet_id = b.id) AS member_count
+  all<Bet & { role: string; member_count: number; joined_on: Day; active_until: Day | null }>(
+    `SELECT b.*, m.role, m.joined_on, m.active_until, (SELECT COUNT(*) FROM memberships x WHERE x.bet_id = b.id) AS member_count
        FROM bets b JOIN memberships m ON m.bet_id = b.id
       WHERE m.user_id = ?
       ORDER BY b.created_at DESC`,
@@ -57,16 +58,16 @@ export const listMyBets = (userId: string) =>
 
 export const listMembers = (betId: string) =>
   all<Member>(
-    `SELECT m.user_id, u.name, u.email, u.email_reminders, u.avatar_path, u.avatar_url, m.role, m.goal, m.joined_on
+    `SELECT m.user_id, u.name, u.email, u.email_reminders, u.avatar_path, u.avatar_url, m.role, m.goal, m.joined_on, m.active_until
        FROM memberships m JOIN users u ON u.id = m.user_id
       WHERE m.bet_id = ?
-      ORDER BY m.role = 'admin' DESC, u.name`,
+      ORDER BY m.user_id = (SELECT inspector_id FROM bets WHERE id = m.bet_id) DESC, m.role = 'admin' DESC, u.name`,
     betId,
   );
 
 export const getMembership = (betId: string, userId: string) =>
   get<Member>(
-    `SELECT m.user_id, u.name, u.email, u.email_reminders, u.avatar_path, u.avatar_url, m.role, m.goal, m.joined_on
+    `SELECT m.user_id, u.name, u.email, u.email_reminders, u.avatar_path, u.avatar_url, m.role, m.goal, m.joined_on, m.active_until
        FROM memberships m JOIN users u ON u.id = m.user_id
       WHERE m.bet_id = ? AND m.user_id = ?`,
     betId,
@@ -203,7 +204,12 @@ export const deleteCheckIn = (id: string) =>
  * Check-ins in a date range with their review: who approved or disputed, and whether each one is
  * completed (every other member approved), awaiting approval, rejected, or auto-approved when its week was scored.
  */
-export async function listCheckIns(bet: Pick<Bet, "id" | "start_date" | "end_date">, from: Day, to: Day, viewerId: string | null = null): Promise<CheckInView[]> {
+export async function listCheckIns(
+  bet: Pick<Bet, "id" | "start_date" | "end_date" | "created_by" | "inspector_id" | "inspector_since">,
+  from: Day,
+  to: Day,
+  viewerId: string | null = null,
+): Promise<CheckInView[]> {
   const [members, finalized, rows] = await Promise.all([
     all<{ user_id: string; joined_on: Day }>("SELECT user_id, joined_on FROM memberships WHERE bet_id = ?", bet.id),
     all<{ week_start: Day }>("SELECT week_start FROM week_finalizations WHERE bet_id = ?", bet.id),
@@ -227,7 +233,7 @@ export async function listCheckIns(bet: Pick<Bet, "id" | "start_date" | "end_dat
   ]);
   const scored = new Set(finalized.map((w) => w.week_start));
   return rows.map(({ approvers, rejecters, ...r }) => {
-    const reviewers = members.filter((m) => m.user_id !== r.user_id && m.joined_on <= r.day).map((m) => m.user_id);
+    const reviewers = reviewersOf(r, bet, members);
     const approver_ids = (approvers?.split(",") ?? []).filter((id) => reviewers.includes(id));
     const rejecter_ids = (rejecters?.split(",") ?? []).filter((id) => reviewers.includes(id));
     const review = reviewStatus(approver_ids.length, rejecter_ids.length, reviewers.length, scored.has(weekStartOf(bet, r.day)));

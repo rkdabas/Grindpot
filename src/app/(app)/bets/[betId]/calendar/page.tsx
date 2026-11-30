@@ -6,7 +6,8 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { addDays, addMonths, daysBetween, firstOfMonth, formatDay, formatMonth, lastOfMonth, monthOf, weekdayShort } from "@/domain/dates";
 import { alignToWeek, weekNumber } from "@/domain/periods";
 import { dayStatus, scorePeriod, type DayStatus } from "@/domain/scoring";
-import { isCreator, loadBetPage } from "@/server/access";
+import { playedSince } from "@/domain/roles";
+import { isOwner, loadBetPage } from "@/server/access";
 import { betToday, listMembers, listPauses } from "@/server/repo";
 import { loadTimelines } from "@/server/timeline";
 
@@ -31,10 +32,15 @@ export default async function CalendarPage({
   const { user, bet } = await loadBetPage((await params).betId);
   const sp = await searchParams;
   const today = betToday(bet);
-  const members = await listMembers(bet.id);
-  const creator = isCreator(bet, user.id);
-  const creatorName = members.find((m) => m.user_id === bet.created_by)?.name ?? "the creator";
-  const viewing = members.find((m) => m.user_id === sp.u) ?? members.find((m) => m.user_id === user.id)!;
+  const everyone = await listMembers(bet.id);
+  // Calendars of everyone with days that count (an inspector who never took part has none).
+  const members = everyone.filter((m) => playedSince(m, bet.start_date));
+  const owner = isOwner(bet, user.id);
+  const ownerLabel = bet.inspector_id
+    ? `${everyone.find((m) => m.user_id === bet.inspector_id)?.name ?? "The inspector"}, the inspector,`
+    : `${everyone.find((m) => m.user_id === bet.created_by)?.name ?? "The creator"}, who created this bet,`;
+  const viewing =
+    members.find((m) => m.user_id === sp.u) ?? members.find((m) => m.user_id === user.id) ?? members[0] ?? everyone.find((m) => m.user_id === user.id)!;
 
   const minMonth = monthOf(bet.start_date);
   const maxMonth = addMonths(monthOf(today), 3);
@@ -132,7 +138,7 @@ export default async function CalendarPage({
             title="Pause the bet"
             subtitle="A paused day counts for no one: nobody needs to check in, and it's left out of everyone's score."
           />
-          {creator ? (
+          {owner ? (
             canPause ? (
               <ActionForm action={pauseDays.bind(null, bet.id)} resetOnSuccess>
                 <div className="grid grid-cols-2 gap-2">
@@ -152,7 +158,7 @@ export default async function CalendarPage({
               <p className="text-sm text-muted">This bet has ended.</p>
             )
           ) : (
-            <Notice tone="neutral">Only {creatorName}, who created this bet, can pause it. Ask them if the group needs a break.</Notice>
+            <Notice tone="neutral">Only {ownerLabel} can pause it. Ask them if the group needs a break.</Notice>
           )}
 
           <p className="mt-5 mb-1 text-xs font-medium tracking-wide text-muted uppercase">Coming up</p>
@@ -166,7 +172,7 @@ export default async function CalendarPage({
                     <span className="font-medium">⏸️ {p.day === today ? "Today" : formatDay(p.day)}</span>
                     {p.reason && <span className="block truncate text-xs text-muted">{p.reason}</span>}
                   </span>
-                  {creator ? (
+                  {owner ? (
                     <form action={unpauseDay.bind(null, bet.id, p.id)}>
                       <SubmitButton variant="ghost" size="sm" pendingText="…">Remove</SubmitButton>
                     </form>

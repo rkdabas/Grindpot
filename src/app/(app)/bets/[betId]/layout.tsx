@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui";
 import { addDays, formatDay, weekdayShort } from "@/domain/dates";
 import { formatMoney } from "@/lib/format";
 import { requireMember } from "@/server/access";
-import { betToday } from "@/server/repo";
+import { betToday, getUser } from "@/server/repo";
 
 export async function generateMetadata({ params }: { params: Promise<{ betId: string }> }) {
   const { bet } = await requireMember((await params).betId);
@@ -16,6 +16,7 @@ export default async function BetLayout({ children, params }: { children: ReactN
   const { bet } = await requireMember((await params).betId);
   const today = betToday(bet);
   const ended = !!bet.end_date && today > bet.end_date;
+  const inspector = bet.inspector_id ? await getUser(bet.inspector_id) : null;
 
   return (
     <div className="space-y-5">
@@ -30,6 +31,7 @@ export default async function BetLayout({ children, params }: { children: ReactN
             <Badge tone="accent">Pass ≥ {bet.threshold_pct}% / week</Badge>
             <Badge tone="bad">{formatMoney(bet.penalty_amount, bet.currency)} per failed week</Badge>
             <Badge tone="pause">Weeks run {weekdayShort(bet.start_date)} → {weekdayShort(addDays(bet.start_date, 6))}</Badge>
+            {inspector && <Badge tone="accent">🕵️ Inspector: {inspector.name.split(" ")[0]}</Badge>}
             {ended ? (
               <Badge>Ended {formatDay(bet.end_date!)}</Badge>
             ) : today < bet.start_date ? (

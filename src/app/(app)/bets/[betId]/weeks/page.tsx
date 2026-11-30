@@ -6,6 +6,7 @@ import { UserAvatar } from "@/components/UserAvatar";
 import { formatRange, formatShort, weekdayShort } from "@/domain/dates";
 import { weekEnd, weekNumber } from "@/domain/periods";
 import { formatMoney } from "@/lib/format";
+import { playedSince } from "@/domain/roles";
 import { loadBetPage } from "@/server/access";
 import { currentWeek, listFinalizedWeeks, listMembers, listWeekResults } from "@/server/repo";
 import { weekBoard } from "@/server/timeline";
@@ -17,9 +18,10 @@ export default async function WeeksPage({ params }: { params: Promise<{ betId: s
   const { user, bet } = await loadBetPage((await params).betId);
   const { today, from: weekStart } = currentWeek(bet);
   const lastDay = weekEnd(weekStart, bet);
-  const members = await listMembers(bet.id);
+  // An inspector who isn't taking part isn't ranked, charted or raced.
+  const members = (await listMembers(bet.id)).filter((m) => playedSince(m, bet.start_date));
   const isLive = today >= bet.start_date && (!bet.end_date || today <= bet.end_date);
-  const board = await weekBoard(bet, members, weekStart, today);
+  const board = await weekBoard(bet, members.filter((m) => playedSince(m, weekStart)), weekStart, today);
   const live = isLive ? board : null;
   const weeks = await listFinalizedWeeks(bet.id);
   const results = await listWeekResults(bet.id);

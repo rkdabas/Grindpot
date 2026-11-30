@@ -32,11 +32,12 @@ npm run build && npm start
 | **Day** | Midnight to midnight in the bet's timezone. You can post one check-in per day, for today only. |
 | **Check-in** | A photo taken **live with the in-app camera** (no gallery picker), plus a note. The bet name, date and time are stamped onto the photo using the server's clock. A bet can also allow **screenshot uploads** (for step counters and the like). You can undo today's check-in and post again. |
 | **Duplicate photos** | The browser sends a 256-bit fingerprint of each picture. A new proof that matches one of your earlier proofs (in any bet) or anyone's proof in the same bet is refused. Fingerprints are kept after photos are deleted. |
-| **Approval** | Each check-in shows **Awaiting approval** until *every* other member (who had joined by that day) approves it, then turns green: **Completed**. An awaiting check-in still counts, so one friend who never reviews can't make you pay. If the week is scored with approvals missing and no rejection, it shows as **Counted**. |
+| **Inspector** | Optional, one per bet. The creator asks a member (who accepts or declines) or takes the role. From the day they accept, the inspector **alone approves or rejects check-ins** and **owns the bet**: rules, pauses, settings and deleting it move to them, and the creator becomes a normal member. When accepting they choose whether to **take part**: if they do, they're scored like everyone else and their own proof is reviewed by the other members; if not, they're not scored, never pay, get no reminders and have nothing to post (days they had already played still count). It's permanent once accepted. |
+| **Approval** | Without an inspector, each check-in shows **Awaiting approval** until *every* other member (who had joined by that day) approves it, then turns green: **Completed**. With one, the inspector's single approve or reject decides it. An awaiting check-in still counts, so one friend who never reviews can't make you pay. If the week is scored with approvals missing and no rejection, it shows as **Counted**. |
 | **Disputes** | Proof is **rejected** (it counts as a miss) when at least half of the other members dispute it and disputes outnumber approvals. Voting closes when the week is scored. |
 | **Photo retention** | Proof photos are deleted from storage (Cloudinary or disk) once the check-in day is **3 or more days old** (a Monday photo is gone on Thursday), so review photos within 3 days. The check-in, its votes and its fingerprint stay; the feed shows "Photo deleted after 3 days". |
-| **House rules** | Free-text rules the creator writes ("the photo must show the gym clock"). Only the creator can add or remove them, at creation or later in Settings, and members are notified of every change. They're shown on the Today tab. |
-| **Pause** | Only the creator can pause the bet, for one day or a run of up to 31 days, today or later. A pause applies to **everyone**: nobody needs to check in, and the day counts for no one. Members can't pause. |
+| **House rules** | Free-text rules the owner writes ("the photo must show the gym clock"). Only the owner (the inspector, or the creator if there's none) can add or remove them, at creation or later in Settings, and members are notified of every change. They're shown on the Today tab. |
+| **Pause** | Only the owner (the inspector, or the creator if there's none) can pause the bet, for one day or a run of up to 31 days, today or later. A pause applies to **everyone**: nobody needs to check in, and the day counts for no one. Members can't pause. |
 | **Week** | 7-day blocks counted from the bet's start date. A bet that starts on a Wednesday has Wednesday-to-Tuesday weeks. The last week is cut short at the end date, if there is one. |
 | **Weekly score** | Score = done days ÷ active days. Active days exclude paused days and days before you joined. The comparison is exact, so 69.9% doesn't pass a 70% mark. A week with no active days is *exempt*. |
 | **Penalty** | When a week ends, it's scored automatically and everyone below the pass mark has the bet's penalty added to the pool. |
@@ -45,7 +46,7 @@ npm run build && npm start
 | **Streak race** | The top of the Leaderboard tab shows everyone's avatar racing along a track as far as their current streak (check-ins in a row; paused days don't break it). Same streak, same place and lane. |
 | **Settling** | Any member taps Settle. When **every** member has approved, the pool goes back to 0 and the amounts are saved in Settle history. If a new week adds money while a settle is waiting, the approvals reset. Members can take back their approval until the last one approves. |
 
-Only the creator can change the bet settings mid-bet. Changes apply to weeks that haven't been scored yet, and each scored week keeps the pass mark and penalty it was scored with.
+Only the owner (the inspector, or the creator if there's none) can change the bet settings mid-bet. Changes apply to weeks that haven't been scored yet, and each scored week keeps the pass mark and penalty it was scored with.
 
 ## Notifications
 
@@ -73,7 +74,7 @@ Email uses any SMTP server (`SMTP_URL`); Gmail with an app password (about 500/d
 
 Primary keys make double runs harmless. To try time travel, set `FAKE_NOW=2026-12-07T09:00:00Z` before `npm run dev`.
 
-Schema upgrades run automatically on first use (version kept in the `meta` table, see `db.ts`). Version 1 moved weeks from Monday–Sunday to start-date weeks, so it clears scored weeks and settlements and lets the jobs score the history again from the check-ins. Version 4 replaced the automatic monthly payout with settling by approval.
+Schema upgrades run automatically on first use (version kept in the `meta` table, see `db.ts`). Version 1 moved weeks from Monday–Sunday to start-date weeks, so it clears scored weeks and settlements and lets the jobs score the history again from the check-ins. Version 4 replaced the automatic monthly payout with settling by approval. Version 5 added the inspector (`bets.inspector_*`, `memberships.active_until`).
 
 ## Architecture
 
@@ -81,7 +82,8 @@ Schema upgrades run automatically on first use (version kept in the `meta` table
 src/
   domain/      Pure rules, no I/O, unit tested
     dates.ts         calendar math on YYYY-MM-DD strings, timezone helpers
-    scoring.ts       day status, weekly score, pass/fail, ranking, streaks, peer-review verdict
+    scoring.ts       day status, weekly score, pass/fail, ranking, streaks, review verdict
+    roles.ts         owner, inspector, who reviews a check-in, whose days count
     periods.ts       7-day weeks from the start date and when they close
     fingerprint.ts   duplicate-photo detection (difference hash + Hamming distance)
   server/      Data and services (server only)
@@ -95,7 +97,7 @@ src/
     storage.ts       images on Cloudinary or disk (type sniffed from bytes; proofs served only to members)
     google.ts        "Continue with Google" (OAuth 2.0 + PKCE)
     auth.ts          email + password (scrypt), cookie sessions
-  actions/     Next.js server actions (every one checks membership; settings, rules and pauses are creator-only)
+  actions/     Next.js server actions (every one checks membership; settings, rules, pauses and deleting are owner-only)
   app/         Pages: dashboard, bet tabs (Today, Calendar & pauses, Leaderboard, Pool, Settings), join, notifications, profile
   components/  Clay UI kit, live camera check-in form (stamp + fingerprint), weekly board, streak race, leaderboard chart (SVG)
 scripts/seed.ts  demo data

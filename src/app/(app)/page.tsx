@@ -7,12 +7,13 @@ import { getCurrentUser } from "@/server/auth";
 import { now } from "@/server/clock";
 import { catchUpJobsForBet } from "@/server/jobs";
 import { settleRequests } from "@/server/pool";
+import { playsOn } from "@/domain/roles";
 import { listNotifications } from "@/server/notify";
 import { betToday, getPausedDay, listCheckIns, listMyBets } from "@/server/repo";
 
-type TodayState = "todo" | "awaiting" | "done" | "rejected" | "paused" | "not_started" | "ended";
+type TodayState = "todo" | "awaiting" | "done" | "rejected" | "paused" | "not_started" | "ended" | "inspecting";
 
-const STATE_BADGE: Record<TodayState, { tone: "ok" | "warn" | "bad" | "pause" | "neutral"; label: string }> = {
+const STATE_BADGE: Record<TodayState, { tone: "ok" | "warn" | "bad" | "pause" | "neutral" | "accent"; label: string }> = {
   todo: { tone: "warn", label: "Check in today" },
   awaiting: { tone: "warn", label: "Awaiting approval" },
   done: { tone: "ok", label: "Completed ✓" },
@@ -20,6 +21,7 @@ const STATE_BADGE: Record<TodayState, { tone: "ok" | "warn" | "bad" | "pause" | 
   paused: { tone: "pause", label: "Paused today" },
   not_started: { tone: "neutral", label: "Starts soon" },
   ended: { tone: "neutral", label: "Ended" },
+  inspecting: { tone: "accent", label: "🕵️ Inspector" },
 };
 
 /** Home: what needs doing today across all your bets, what's waiting for your approval, and the latest activity. */
@@ -38,7 +40,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
         const [paused, recent] = await Promise.all([getPausedDay(bet.id, today), listCheckIns(bet, addDays(today, -6), today, user.id)]);
         const mine = recent.find((c) => c.user_id === user.id && c.day === today);
         const state: TodayState =
-          today < bet.start_date ? "not_started"
+          !playsOn({ user_id: user.id, joined_on: bet.joined_on, active_until: bet.active_until }, today) && bet.inspector_id === user.id ? "inspecting"
+          : today < bet.start_date ? "not_started"
           : bet.end_date && today > bet.end_date ? "ended"
           : paused ? "paused"
           : !mine ? "todo"
@@ -54,9 +57,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   ]);
   const todo = rows.filter((r) => r.state === "todo" || r.state === "rejected").length;
   const reviews = rows.flatMap((r) => r.toReview.map((c) => ({ ...c, bet: r.bet })));
-  // Settle requests this user hasn't approved yet.
+  // Settle requests this user hasn't approved yet, and requests to be a bet's inspector.
   const settleAsks = bets.filter((b) => settles.get(b.id) && !settles.get(b.id)!.mine);
-  const waiting = reviews.length + settleAsks.length;
+  const inspectorAsks = bets.filter((b) => b.inspector_nominee === user.id && !b.inspector_id);
+  const waiting = reviews.length + settleAsks.length + inspectorAsks.length;
   const ts = now().getTime();
 
   return (
@@ -115,6 +119,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
                 <p className="text-sm text-muted">Nothing to review right now.</p>
               ) : (
                 <ul className="divide-y">
+                  {inspectorAsks.map((b) => (
+                    <li key={`inspector-${b.id}`} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                      <span className="min-w-0 truncate">
+                        🕵️ <b>Be the inspector?</b> <span className="text-muted">· {b.name}</span>
+                      </span>
+                      <Link href={`/bets/${b.id}/settings#inspector`} className={btn("secondary", "sm")}>Review</Link>
+                    </li>
+                  ))}
                   {settleAsks.map((b) => (
                     <li key={`settle-${b.id}`} className="flex items-center justify-between gap-3 py-2.5 text-sm">
                       <span className="min-w-0 truncate">

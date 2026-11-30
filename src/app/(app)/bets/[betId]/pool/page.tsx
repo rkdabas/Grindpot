@@ -4,6 +4,7 @@ import { Badge, Card, CardHeader, cx, Notice } from "@/components/ui";
 import { UserAvatar } from "@/components/UserAvatar";
 import { addDays, formatDay, formatRange, formatShort, todayIn, weekdayShort } from "@/domain/dates";
 import { weekEnd, weekNumber } from "@/domain/periods";
+import { isPlaying } from "@/domain/roles";
 import { formatMoney } from "@/lib/format";
 import { loadBetPage } from "@/server/access";
 import { currentPool, listPoolSettlements, listSettleApprovals, poolWeeks, type PoolNow, type Settlement } from "@/server/pool";
@@ -51,7 +52,11 @@ export default async function PoolPage({ params }: { params: Promise<{ betId: st
                   {s.member.user_id === user.id && <span className="font-normal text-muted"> (you)</span>}
                 </span>
                 <span className="block text-xs text-muted">
-                  {s.failedWeeks ? `${s.failedWeeks} failed week${s.failedWeeks === 1 ? "" : "s"}` : "No failed weeks"}
+                  {s.member.user_id === bet.inspector_id && !isPlaying(s.member)
+                    ? "🕵️ Inspector · not taking part"
+                    : s.failedWeeks
+                      ? `${s.failedWeeks} failed week${s.failedWeeks === 1 ? "" : "s"}`
+                      : "No failed weeks"}
                 </span>
               </span>
               {requestOpen && (approved.has(s.member.user_id) ? <Badge tone="ok">Approved ✓</Badge> : <Badge>Waiting</Badge>)}

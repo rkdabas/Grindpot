@@ -28,6 +28,12 @@ export interface Bet {
   reminder_hour: number;
   invite_code: string;
   created_at: string;
+  /** The inspector: reviews every check-in and owns the bet (rules, pauses, settings). Null = members review each other. */
+  inspector_id: string | null;
+  /** The day they became inspector. Check-ins from that day on are reviewed by them alone. */
+  inspector_since: Day | null;
+  /** Asked to be inspector by the owner, not answered yet. */
+  inspector_nominee: string | null;
 }
 
 export interface Member {
@@ -40,6 +46,8 @@ export interface Member {
   role: "admin" | "member";
   goal: string | null;
   joined_on: Day;
+  /** Last day their days count, or null while they're playing. Set for an inspector who doesn't take part. */
+  active_until: Day | null;
 }
 
 export interface CheckIn {

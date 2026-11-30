@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { formatDay } from "@/domain/dates";
 import { findDuplicate, isFingerprint } from "@/domain/fingerprint";
+import { playsOn, reviewersOf } from "@/domain/roles";
 import { str, type FormState } from "@/lib/forms";
 import { requireMember } from "@/server/access";
 import { newId } from "@/server/ids";
@@ -14,8 +15,9 @@ import {
 import { deleteProof, MAX_PROOF_BYTES, saveProof } from "@/server/storage";
 
 export async function postCheckIn(betId: string, _: FormState, fd: FormData): Promise<FormState> {
-  const { user, bet } = await requireMember(betId);
+  const { user, bet, member } = await requireMember(betId);
   const today = betToday(bet);
+  if (!playsOn(member, today)) return { error: "You're the inspector and not taking part, so there's nothing for you to post." };
   if (today < bet.start_date) return { error: `The bet starts on ${formatDay(bet.start_date)}.` };
   if (bet.end_date && today > bet.end_date) return { error: "This bet has ended." };
   if (await getPausedDay(bet.id, today)) return { error: "The bet is paused today. No check-in needed." };
@@ -67,16 +69,29 @@ export async function postCheckIn(betId: string, _: FormState, fd: FormData): Pr
     return { error: "You've already checked in today." };
   }
 
+  // The people who review it are asked to; everyone else just hears about it.
+  const members = await listMembers(bet.id);
+  const reviewers = reviewersOf({ user_id: user.id, day: today }, bet, members);
+  const byInspector = reviewers.length === 1 && reviewers[0] === bet.inspector_id;
+  const who = byInspector ? "the inspector approves" : "everyone approves";
   await notify({
-    userIds: (await listMembers(bet.id)).map((m) => m.user_id).filter((uid) => uid !== user.id),
+    userIds: reviewers,
     betId: bet.id,
     type: "check_in",
     title: `${user.name} checked in. Approve it?`,
-    body: note ? `${bet.name}: "${note}"` : `${bet.name}: proof posted for today. It's completed once everyone approves.`,
+    body: note ? `${bet.name}: "${note}"` : `${bet.name}: proof posted for today. It's completed once ${who}.`,
+    link: `/bets/${bet.id}#feed`,
+  });
+  await notify({
+    userIds: members.map((m) => m.user_id).filter((uid) => uid !== user.id && !reviewers.includes(uid)),
+    betId: bet.id,
+    type: "check_in",
+    title: `${user.name} checked in`,
+    body: note ? `${bet.name}: "${note}"` : `${bet.name}: proof posted for today.`,
     link: `/bets/${bet.id}#feed`,
   });
   revalidatePath(`/bets/${bet.id}`, "layout");
-  return { ok: true, message: "Checked in. It turns green once everyone approves." };
+  return { ok: true, message: `Checked in. It turns green once ${who}.` };
 }
 
 export async function undoCheckIn(betId: string, checkInId: string): Promise<void> {
@@ -88,7 +103,7 @@ export async function undoCheckIn(betId: string, checkInId: string): Promise<voi
   revalidatePath(`/bets/${bet.id}`, "layout");
 }
 
-/** Approve or dispute someone else's proof. Voting the same way twice clears your vote. */
+/** Approve or dispute someone else's proof (only the people who review it: the inspector, or the other members). Voting the same way twice clears your vote. */
 export async function voteOnCheckIn(betId: string, checkInId: string, vote: "approve" | "reject"): Promise<void> {
   const { user, bet } = await requireMember(betId);
   const ci = await getCheckIn(checkInId);
@@ -103,12 +118,13 @@ export async function voteOnCheckIn(betId: string, checkInId: string, vote: "app
 
   const day = formatDay(ci.day);
   const base = { userIds: [ci.user_id], betId: bet.id, link: `/bets/${bet.id}#feed` };
+  const byInspector = before.reviewers.length === 1 && before.reviewers[0] === bet.inspector_id;
   if (before.review !== "rejected" && after.review === "rejected") {
-    await notify({ ...base, type: "rejected", title: `Check-in rejected: ${bet.name}`, body: `The group rejected your proof for ${day}. It now counts as a miss.` });
+    await notify({ ...base, type: "rejected", title: `Check-in rejected: ${bet.name}`, body: `${byInspector ? `${user.name}, the inspector,` : "The group"} rejected your proof for ${day}. It now counts as a miss.` });
   } else if (before.review === "rejected" && after.review !== "rejected") {
     await notify({ ...base, type: "rejected", title: `Check-in restored: ${bet.name}`, body: `Your proof for ${day} counts again.` });
   } else if (before.review !== "completed" && after.review === "completed") {
-    await notify({ ...base, type: "approved", title: `Completed ✓ ${bet.name}`, body: `Everyone approved your proof for ${day}.` });
+    await notify({ ...base, type: "approved", title: `Completed ✓ ${bet.name}`, body: byInspector ? `${user.name}, the inspector, approved your proof for ${day}.` : `Everyone approved your proof for ${day}.` });
   } else if (next === "reject") {
     await notify({ ...base, type: "dispute", title: `${user.name} disputed your check-in`, body: `${bet.name}, ${day}. If enough members agree, it won't count.` });
   }

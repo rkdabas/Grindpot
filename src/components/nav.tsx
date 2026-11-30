@@ -1,9 +1,27 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import Link, { useLinkStatus } from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+// Same "full" prefetch that <Link prefetch> does, for router.prefetch().
+import { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
 import { useEffect, useState, type ReactNode } from "react";
 import { cx } from "./ui";
+
+/** A tab's look; it lights up the moment it's tapped, even if the page still has to load. */
+function TabLabel({ active, children }: { active: boolean; children: ReactNode }) {
+  const { pending } = useLinkStatus();
+  return (
+    <span
+      className={cx(
+        "block rounded-2xl px-4 py-2 text-sm font-bold transition",
+        active || pending ? "clay-sm text-accent" : "text-muted hover:text-fg",
+        pending && "animate-pulse",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
 
 export function TabNav({ betId }: { betId: string }) {
   const path = usePathname();
@@ -15,23 +33,27 @@ export function TabNav({ betId }: { betId: string }) {
     { href: `${base}/pool`, label: "Pool" },
     { href: `${base}/settings`, label: "Settings" },
   ];
+
+  // Links only prefetch once they're on screen, and on a phone the last tabs (Settings) start off-screen
+  // because the strip scrolls sideways, so tapping them waited on the server. Prefetch every tab up front,
+  // and again whenever the strip is touched (prefetched pages go stale after a minute; already-fresh ones
+  // are skipped), so each tab opens instantly.
+  const router = useRouter();
+  const prefetchAll = () => {
+    for (const t of tabs) router.prefetch(t.href, { kind: PrefetchKind.FULL });
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(prefetchAll, [betId]);
+
   return (
-    <nav className="-mx-4 overflow-x-auto px-4 py-1 sm:mx-0 sm:px-0">
+    <nav className="-mx-4 overflow-x-auto px-4 py-1 sm:mx-0 sm:px-0" onPointerDown={prefetchAll} onTouchStart={prefetchAll}>
       <ul className="clay-inset flex min-w-max gap-1 rounded-[20px] p-1.5">
         {tabs.map((t) => {
           const active = t.href === base ? path === base : path.startsWith(t.href);
           return (
             <li key={t.href}>
-              <Link
-                href={t.href}
-                prefetch
-                aria-current={active ? "page" : undefined}
-                className={cx(
-                  "block rounded-2xl px-4 py-2 text-sm font-bold transition",
-                  active ? "clay-sm text-accent" : "text-muted hover:text-fg",
-                )}
-              >
-                {t.label}
+              <Link href={t.href} prefetch aria-current={active ? "page" : undefined} className="block rounded-2xl">
+                <TabLabel active={active}>{t.label}</TabLabel>
               </Link>
             </li>
           );

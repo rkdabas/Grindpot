@@ -156,7 +156,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
               <ul className="space-y-3">
                 {activity.map((n) => (
                   <li key={n.id} className="text-sm">
-                    <Link href={`/notifications/open/${n.id}`} className="block rounded-xl transition hover:text-accent">
+                    {/* No prefetch: opening a notification marks it read, so prefetching would mark it read unseen. */}
+                    <Link href={`/notifications/open/${n.id}`} prefetch={false} className="block rounded-xl transition hover:text-accent">
                       <span className={n.read_at ? "font-semibold" : "font-extrabold"}>{n.title}</span>
                       <span className="block truncate text-xs text-muted">{n.body} · {timeAgo(n.created_at, ts)}</span>
                     </Link>
